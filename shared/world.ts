@@ -1,3 +1,4 @@
+import type { Lab } from './lab.ts';
 /** 单局世界：两台机器人 + 弹丸 + 裁判系统。固定 120Hz。 */
 import { clamp, dot3, type V3 } from './math.ts';
 import { STARTS, traceField } from './field.ts';
@@ -21,6 +22,8 @@ export type GameEvent =
 interface Ball { shot: Shot; p: V3; v: V3 }
 
 export class World {
+  lab?: Lab;
+  target?: Team;
   rules: Rules;
   load: [Loadout, Loadout];
   seed: number;
@@ -53,10 +56,10 @@ export class World {
     const prev: [Pose, Pose] = [poseOf(robots[0]), poseOf(robots[1])];
     for (const i of [0, 1] as Team[]) {
       const r = robots[i], u = inputs[i] ?? NO_INPUT;
-      stepMotion(r, u, t, rules, this.load[i], this.live);
+      stepMotion(r, u, t, rules, this.load[i], this.live, this.lab, i === this.target);
       if (this.live) {
         const before = [r.heatLock, r.speedLock];
-        const shot = stepWeapon(r, u, t, rules, this.load[i], i, this.seed);
+        const shot = stepWeapon(r, u, t, rules, this.load[i], i, this.seed, this.lab);
         if (shot) { this.balls.push({ shot, p: [...shot.p], v: [...shot.v] }); this.events.push({ e: 'shot', id: shot.id, team: i, t, p: shot.p, v: shot.v, s: shot.speed }); }
         if (r.heatLock !== before[0] && r.heatLock) this.events.push({ e: 'lock', team: i, why: r.heatLock === 2 ? 'heat2' : 'heat', until: -1, t });
         if (r.speedLock !== before[1]) this.events.push({ e: 'lock', team: i, why: 'speed', until: r.speedLock, t });
@@ -81,7 +84,7 @@ export class World {
   private stepBalls(prev: [Pose, Pose], t: number): void {
     const keep: Ball[] = [];
     for (const b of this.balls) {
-      const p = b.p, q = integrateBall(p, b.v, S.TICK);
+      const p = b.p, q = integrateBall(p, b.v, S.TICK, this.lab);
       let ft = 2; const f = traceField(p, q, S.BALL_R); if (f) ft = f.t;
       let hit = null as ReturnType<typeof traceRobot>, who: Team = 0;
       for (const i of [0, 1] as Team[]) {

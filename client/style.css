@@ -44,3 +44,30 @@ button,input{font:inherit;color:inherit}button{cursor:pointer;background:none;bo
 .hud.training .top{width:min(560px,50vw)}.seek.beside{right:252px}.sheet .levels{grid-template-columns:repeat(3,1fr)}.sheet .levels button{grid-template-columns:1fr;text-align:center}.sheet .levels span{display:none}
 .tunes{justify-self:start;align-self:flex-start;padding:2px 0}
 .thanks{margin-top:auto;padding:14px 0 0;align-self:flex-start;font-size:14px;flex:none}.credit b{font:400 20px/1.3 var(--disp)}.credit p{margin:2px 0 0;color:var(--mute);text-wrap:pretty}.panel a{color:var(--tape);text-underline-offset:3px}.panel a:hover{color:var(--paper)}
+
+/* 训练页内的定时靶场 */
+.range-lab{display:grid;gap:9px;min-width:0}
+.lab-head,.lab-seed{display:flex;align-items:center;justify-content:space-between}
+.lab-seed input{min-width:0;flex:1}
+.lab-presets{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.lab-presets button{text-align:center;background:#ffffff10;padding:9px 2px;font-size:14px}
+.lab-presets button:hover{background:#ffffff26}
+.lab-presets [aria-pressed=true]{background:var(--paper);color:var(--ink)}
+.lab-group{border-top:1px solid var(--line);padding-top:8px}
+.lab-group summary{cursor:pointer;color:var(--paper)}
+.lab-group[open] summary{color:var(--tape);margin-bottom:8px}
+.lab-group .sl{grid-template-columns:100px minmax(50px,1fr) 85px;font-size:14px;margin:6px 0}
+.range-lab select{background:#202327;color:var(--paper)}
+.lab-run{position:sticky;bottom:-14px;z-index:1;background:#111417;padding:8px 0;display:grid;gap:8px}
+.lab-help,.lab-summary{margin:0;font-size:13px;line-height:1.55;color:var(--mute)}
+.lab-summary{color:var(--tape);font-variant-numeric:tabular-nums}
+.lab-report{line-height:1.65;font-size:14px;border-top:1px solid var(--line);padding-top:10px}
+.lab-report button{margin-right:22px}
+.menu:has(.range-lab){padding-block:14px;scroll-padding-bottom:110px}
+.menu:has(.range-lab) header{margin-bottom:10px}
+.menu:has(.range-lab) h1{font-size:38px;margin-bottom:0}
+.menu:has(.range-lab) .sub{display:none}
+.menu:has(.range-lab) .tabs{margin-bottom:10px}
+.lab-group{scroll-margin-bottom:110px}
+.lab-report .link{color:var(--tape)}
+.range-lab .lab-help:empty{display:none}

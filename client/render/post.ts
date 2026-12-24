@@ -4,7 +4,7 @@ import { N8AOPostPass } from 'n8ao';
 
 /** 图传链路质感：轻微桶形畸变、色散、噪点、暗角；过热时按规则压暗(2026)或断开(2027)；受击瞬间撕裂 */
 const LINK = /* glsl */ `
-uniform float uFpv,uDim,uCut,uHit,uGray,uTime,uLift; 
+uniform float uFpv,uDim,uCut,uHit,uGray,uTime,uLift,uGain,uNoise;
 float hh(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233))+uTime*37.)*43758.5453); }
 vec2 warp(vec2 uv){ vec2 c=uv-.5; float r=dot(c,c); uv+=c*(r-.5)*.055*uFpv; float tear=step(.93,hh(vec2(floor(uv.y*42.),1.)))*uHit*uFpv; uv.x+=tear*(hh(vec2(floor(uv.y*42.),2.))-.5)*.05; return uv; }
 void mainImage(const in vec4 inputColor,const in vec2 uv0,out vec4 outputColor){
@@ -13,12 +13,12 @@ void mainImage(const in vec4 inputColor,const in vec2 uv0,out vec4 outputColor){
  float l=dot(c,vec3(.2126,.7152,.0722)); c=mix(c,vec3(l),uGray); c+=uLift;
  // AgX 输出偏平，补一点对比与饱和
  c=mix(c,c*c*(3.-2.*c),.42); l=dot(c,vec3(.2126,.7152,.0722)); c=mix(vec3(l),c,1.16*(1.-uGray)+uGray);
- float n=hh(uv*vec2(1.,1.)+.13); c*=1.+(n-.5)*(.035+.045*uFpv); c+=(n-.5)*.006;
+ c*=1.+uGain; float n=.5+(hh(uv*vec2(1.,1.)+.13)-.5)*(1.+uNoise); c*=1.+(n-.5)*(.035+.045*uFpv); c+=(n-.5)*.006;
  c=mix(c,c*.16+vec3(.02,.004,.0)*(.6+.4*sin(uTime*7.)),uDim);
  float sn=hh(floor(uv*vec2(240.,135.))+3.); c=mix(c,vec3(.010+.022*sn*step(.6,hh(vec2(floor(uv.y*90.),4.)))),uCut);
  outputColor=vec4(max(c,0.),inputColor.a); }`;
 class LinkEffect extends Effect {
-  constructor() { super('LinkEffect', LINK, { blendFunction: BlendFunction.NORMAL, attributes: EffectAttribute.CONVOLUTION, uniforms: new Map<string, THREE.Uniform>(['uFpv', 'uDim', 'uCut', 'uHit', 'uGray', 'uTime', 'uLift'].map((k) => [k, new THREE.Uniform(0)])) }); }
+  constructor() { super('LinkEffect', LINK, { blendFunction: BlendFunction.NORMAL, attributes: EffectAttribute.CONVOLUTION, uniforms: new Map<string, THREE.Uniform>(['uFpv', 'uDim', 'uCut', 'uHit', 'uGray', 'uTime', 'uLift', 'uGain', 'uNoise'].map((k) => [k, new THREE.Uniform(0)])) }); }
   set(k: string, v: number): void { this.uniforms.get(k)!.value = v; }
 }
 

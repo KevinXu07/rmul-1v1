@@ -1,3 +1,4 @@
+import type { Lab } from './lab.ts';
 /** 人机操作手：带观测延迟与瞄准误差的自瞄 + 基于热量/血量/掩体的走位决策 */
 import { clamp, wrap, Rng, type V2, type V3 } from './math.ts';
 import { clearance, clearLine, FIELD_HALF } from './field.ts';
@@ -7,12 +8,13 @@ import { CAMERA, Vision, type Camera } from './vision.ts';
 import type { Input, Loadout, Robot } from './robot.ts';
 import type { Rules } from './rules.ts';
 
-export type Level = 'rookie' | 'regional' | 'national' | 'champion';
+export type Level = 'rookie' | 'regional' | 'national' | 'champion' | 'target';
 export const LEVELS: Record<Level, { name: string; desc: string; latency: number; noise: number; drift: number; lead: number; speed: number; spin: number; cover: number; replan: number; juke: number; range: number; tol: number; muzzle: number }> = {
   rookie: { name: '新队员', desc: '不转小陀螺，瞄得慢，常打空', latency: 0.24, noise: 4, drift: 0.05, lead: 0.3, speed: 0.6, spin: 0, cover: 0.1, replan: 1.6, juke: 0, range: 2.1, tol: 2.6, muzzle: 22 },
   regional: { name: '校内赛', desc: '会走位，被打才转小陀螺', latency: 0.13, noise: 2.5, drift: 0.02, lead: 0.75, speed: 0.8, spin: 0.5, cover: 0.45, replan: 1.0, juke: 0.35, range: 2.1, tol: 1.6, muzzle: 23 },
   national: { name: '区域赛', desc: '变向躲自瞄，会用掩体散热', latency: 0.08, noise: 1.5, drift: 0.008, lead: 1, speed: 0.95, spin: 0.85, cover: 0.8, replan: 0.7, juke: 0.85, range: 2.4, tol: 1.15, muzzle: 23.8 },
   champion: { name: '全国赛', desc: '小陀螺加随机变向，拉开距离换血', latency: CAMERA.latency, noise: 1, drift: 0.002, lead: 1, speed: 1, spin: 1, cover: 1, replan: 0.5, juke: 1, range: 2.6, tol: 0.95, muzzle: 24.2 },
+  target: { name: '随机靶机', desc: '随机走位，绕开掩体，不开火', latency: 0, noise: 0, drift: 0, lead: 0, speed: 0.62, spin: 0, cover: 0, replan: 2, juke: 0, range: 0, tol: 0, muzzle: 22 },
 };
 /** 四档的视觉水平：延迟、测量噪声倍数；最高档和玩家默认的自瞄完全一样 */
 const cameraFor = (l: Level): Camera => ({ ...CAMERA, latency: LEVELS[l].latency, posNoise: CAMERA.posNoise * LEVELS[l].noise, yawNoise: CAMERA.yawNoise * LEVELS[l].noise });
@@ -51,6 +53,9 @@ export function findPath(a: V2, b: V2): V2[] | null {
 }
 
 export class Bot {
+  private lab?: Lab;
+  private opponent?: Bot;
+  private lane = -1.62;
   team: 0 | 1; level: Level; rng: Rng;
   private vision: Vision; private guess = 0; private guessAt = -1;
   private path: V2[] = []; private goal: V2 | null = null;
@@ -58,12 +63,66 @@ export class Bot {
   private seq = 0; private scan = 0; private side = 1; private flipAt = 0;
   mode: 'attack' | 'recover' | 'push' | 'hold' = 'attack';
 
-  constructor(team: 0 | 1, level: Level, seed: number) { this.team = team; this.level = level; this.rng = new Rng(seed * 31 + team + 5); this.vision = new Vision(cameraFor(level), seed * 17 + team + 3); }
+  constructor(team: 0 | 1, level: Level, seed: number, lab?: Lab) {
+    this.lab = lab;
+    if (lab && lab.gun !== 'off') this.opponent = new Bot(team,'regional',seed);
+    this.team = team; this.level = level; this.rng = new Rng(seed * 31 + team + 5); this.vision = new Vision(cameraFor(level), seed * 17 + team + 3); }
 
   think(robots: [Robot, Robot], t: number, rules: Rules, load: Loadout, live: boolean): Input {
     const me = robots[this.team], en = robots[(1 - this.team) as 0 | 1], L = LEVELS[this.level], dt = S.TICK;
     const out: Input = { seq: ++this.seq, mx: 0, my: 0, yaw: me.gy, pitch: me.gp, fire: false, spin: false, boost: false };
     if (!live || me.hp <= 0) return out;
+    // 训练靶机的走位和反击分别使用独立随机序列。
+    if (this.level === 'target') {
+      const cfg = this.lab;
+      if (cfg) {
+        out.spin = cfg.spin !== 'off';
+        if (this.opponent) {
+          const ai = this.opponent.think(robots,t,rules,load,live);
+          out.yaw = ai.yaw; out.pitch = ai.pitch;
+          out.fire = ai.fire && (cfg.gun === 'auto' || t % 2 < 0.6);
+        }
+        if (cfg.route !== 'random') {
+          if (cfg.route === 'still') return out;
+          const phase = Math.PI * t / cfg.interval;
+          const side = this.team ? -1 : 1;
+          let x = -1.62, y = side * 1.55;
+          if (cfg.route === 'wave') x += 0.48 * Math.sin(phase);
+          if (cfg.route === 'circle') {
+            x += 0.45 * Math.sin(phase);
+            y -= side * 0.45 * (1 - Math.cos(phase));
+          }
+          if (cfg.route === 'sweep') x += Math.floor(t/cfg.interval)%2 ? -0.46 : 0.46;
+          if (cfg.route === 'dodge') {
+            if (t >= this.nextPlan) {
+              this.nextPlan = t + this.rng.range(0.55,1.35)*cfg.interval;
+              this.lane = -1.62 + (this.lane >= -1.62 ? -1 : 1)*this.rng.range(0.25,0.46);
+            }
+            x = this.lane;
+          }
+          const dx=x-me.x, dy=y-me.y;
+          const k=Math.min(5, 3*cfg.speed/100 / Math.max(0.001,Math.hypot(dx,dy))) / 3;
+          out.mx=k*(dx*Math.cos(me.gy)+dy*Math.sin(me.gy));
+          out.my=k*(-dx*Math.sin(me.gy)+dy*Math.cos(me.gy));
+          return out;
+        }
+      }
+      if (!this.path.length || t >= this.nextPlan) {
+        this.nextPlan = t + (cfg ? this.rng.range(0.6,1.4)*cfg.interval : this.rng.range(0.9, L.replan));
+        for (let i = 0; i < 32; i++) {
+          const goal: V2 = [this.rng.range(-2, 2), this.rng.range(-2, 2)];
+          if (clearance(...goal) < 0.4 || Math.hypot(goal[0] - me.x, goal[1] - me.y) < 1 ||
+              Math.hypot(goal[0] - en.x, goal[1] - en.y) < 1.2) continue;
+          const path = findPath([me.x, me.y], goal);
+          if (!path?.length) continue;
+          this.goal = goal;
+          this.path = path;
+          break;
+        }
+      }
+      this.follow(me, en, out, cfg ? {...L,speed:cfg.speed/100} : L, Math.max(0.001, Math.hypot(me.x - en.x, me.y - en.y)), 0, t);
+      return out;
+    }
     if (this.lastHp >= 0 && me.hp < this.lastHp) this.hurtAt = t; this.lastHp = me.hp;
 
     this.vision.step(me, observe(en, t), en.hp > 0 && !en.offline, t); const tr = this.vision.track;
