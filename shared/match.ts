@@ -1,3 +1,4 @@
+import type { Lab } from './lab.ts';
 /** 一场比赛：准备 → 自检 → 5 秒倒计时 → 2 分钟比赛 → 结算，支持 BO1 / BO2 / BO3。服务端与单机共用。 */
 import { World, type GameEvent, type Team } from './world.ts';
 import { RULESETS, SERIES_ROUNDS, type RuleId, type Series, type Verdict } from './rules.ts';
@@ -29,10 +30,12 @@ export const cleanLoad = (l: Partial<Loadout> | undefined): Loadout => ({
 });
 
 export class Match {
+  lab?: Lab;
   cfg: MatchConfig; world: World; phase: Phase = 'prep'; ticks = 0; phaseTicks = 0; meta: Meta; metaDirty = true;
   slots: [Slot, Slot]; private events: GameEvent[] = []; private seedBase: number;
 
-  constructor(cfg: MatchConfig, seed: number) {
+  constructor(cfg: MatchConfig, seed: number, lab?: Lab) {
+    this.lab = lab;
     this.cfg = cfg; this.seedBase = seed >>> 0;
     const mk = (): Slot => ({ info: { name: '', ready: false, connected: false, bot: null }, load: { ...DEFAULT_LOADOUT }, queue: [], last: { ...NO_INPUT }, ack: 0, bot: null });
     this.slots = [mk(), mk()];
@@ -40,15 +43,32 @@ export class Match {
     this.world = this.makeWorld();
   }
   private get roundSeed(): number { return (this.seedBase + this.meta.round * 104729) >>> 0; }
-  private makeWorld(): World { return new World(RULESETS[this.cfg.rule], [this.slots[0].load, this.slots[1].load], this.roundSeed, this.cfg.cards); }
+  private makeWorld(): World {
+    const rules = RULESETS[this.cfg.rule];
+    const w = new World(this.lab ? {...rules, matchTime:this.lab.duration,
+      ...(this.lab.endurance ? {hp:5000,heatPerShot:0} : {})} : rules,
+      [this.slots[0].load, this.slots[1].load], this.roundSeed, this.cfg.cards);
+    if (this.lab) {
+      w.lab = this.lab;
+      w.target = this.slots[0].bot ? 0 : 1;
+      // 同一条无遮挡起跑线，两队均可作靶机。
+      w.robots.forEach((r,i) => {
+        r.x = -1.62; r.y = i ? -1.55 : 1.55;
+        r.gy = r.yaw = i ? Math.PI/2 : -Math.PI/2;
+      });
+    }
+    return w;
+  }
 
   join(team: Team, name: string, load?: Partial<Loadout>): void {
     const s = this.slots[team]; s.info.name = cleanName(name) || (team ? '蓝方' : '红方'); s.info.connected = true; if (load && this.phase === 'prep') s.load = cleanLoad(load);
     this.world.robots[team].offline = 0; s.queue = []; s.ack = 0; s.last = { ...NO_INPUT }; this.refreshLoad(); this.metaDirty = true;
   }
   addBot(team: Team, level: Level): void {
-    const s = this.slots[team]; s.bot = new Bot(team, level, this.seedBase + team); s.load = botLoadout(level);
-    s.info.name = `AI · ${LEVELS[level].name}`; s.info.bot = level; s.info.connected = true; s.info.ready = true; this.refreshLoad(); this.metaDirty = true;
+    const s = this.slots[team]; s.bot = new Bot(team, level, this.lab ? this.roundSeed : this.seedBase + team, this.lab);
+    if (this.lab) this.world.target = team;
+    s.load = botLoadout(level);
+    s.info.name = this.lab ? "训练靶机" : `AI · ${LEVELS[level].name}`; s.info.bot = level; s.info.connected = true; s.info.ready = true; this.refreshLoad(); this.metaDirty = true;
   }
   setLoad(team: Team, load: Partial<Loadout>): void { if (this.phase !== 'prep') return; this.slots[team].load = cleanLoad(load); this.refreshLoad(); }
   private refreshLoad(): void { this.world.load = [this.slots[0].load, this.slots[1].load]; }
@@ -125,14 +145,14 @@ export class Match {
     return { winner: -1, reason: `大比分 ${a} : ${b}，平局` };
   }
   private nextRound(): void {
-    this.meta.round++; for (const s of this.slots) { s.info.ready = !!s.bot; if (s.bot) s.bot = new Bot(s.bot.team, s.bot.level, this.roundSeed); }
+    this.meta.round++; for (const s of this.slots) { s.info.ready = !!s.bot; if (s.bot) s.bot = new Bot(s.bot.team, s.bot.level, this.roundSeed, this.lab); }
     this.world = this.makeWorld(); this.setPhase('prep');
   }
   /** 座位空出来给新的人 */
   vacate(team: Team): void { const s = this.slots[team]; s.info.name = ''; s.info.ready = false; s.info.connected = false; s.queue = []; s.last = { ...NO_INPUT }; this.metaDirty = true; }
   /** 同一房间再来一场 */
   rematch(): void {
-    this.seedBase = (this.seedBase * 1103515245 + 12345) >>> 0; const M = this.meta; M.round = 0; M.score = [0, 0]; M.results = []; M.final = null; this.nextRound();
+    this.seedBase = this.lab?.seed ?? ((this.seedBase * 1103515245 + 12345) >>> 0); const M = this.meta; M.round = 0; M.score = [0, 0]; M.results = []; M.final = null; this.nextRound();
   }
 
   snapshot(): Snap {

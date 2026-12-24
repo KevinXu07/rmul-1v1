@@ -12,6 +12,7 @@ interface VBall { id: number; team: 0 | 1; p: V3; v: V3; age: number; state: 0 |
 export interface BallHooks { impact(p: V3, n: V3, speed: number, kind: 'floor' | 'wall' | 'cover' | 'robot'): void }
 
 export class Effects {
+  lab?: import('../../shared/lab.ts').Lab;
   group = new THREE.Group(); balls: VBall[] = []; hooks: BallHooks = { impact() {} };
   private mesh: THREE.InstancedMesh; private glow: THREE.InstancedBufferAttribute; private streak: THREE.InstancedMesh; private spark: THREE.LineSegments; private sp: { p: V3; v: V3; life: number; max: number; warm: number }[] = [];
   private flashes: { s: THREE.Sprite; life: number }[] = []; private light: THREE.PointLight; private lightLife = 0; private known = new Set<number>(); private dust: THREE.Points; private M = new THREE.Matrix4(); private Q = new THREE.Quaternion(); private Z = new THREE.Vector3(0, 0, 1);
@@ -37,7 +38,7 @@ export class Effects {
   forget(): void { this.balls = this.balls.filter((b) => b.state !== 0); this.known.clear(); }
   spawn(id: number, team: 0 | 1, p: V3, v: V3, lateBy = 0): boolean {
     if (this.known.has(id)) return false; this.known.add(id); const b: VBall = { id, team, p: [...p], v: [...v], age: 0, state: 0, bounced: false };
-    if (lateBy > 0) for (let t = 0; t < Math.min(lateBy, 0.05); t += 1 / 240) b.p = integrateBall(b.p, b.v, 1 / 240);
+    if (lateBy > 0) for (let t = 0; t < Math.min(lateBy, 0.05); t += 1 / 240) b.p = integrateBall(b.p, b.v, 1 / 240, this.lab);
     if (this.balls.length >= MAX) { const i = this.balls.findIndex((q) => q.state === 2); this.balls.splice(Math.max(0, i), 1); } this.balls.push(b); return true;
   }
   /** 服务端确认的命中：让对应弹丸在命中点弹开 */
@@ -71,7 +72,7 @@ export class Effects {
     if (b.state === 2) { // 静止弹：被车碾到会踢开
       for (const r of robots) { const dx = p[0] - r.x, dy = p[1] - r.y, d = Math.hypot(dx, dy); if (d < 0.27 && d > 0.06 && p[2] < 0.05 && Math.hypot(r.vx, r.vy) + Math.abs(r.w) * 0.2 > 0.3) { const tx = r.vx - r.w * dy, ty = r.vy + r.w * dx; b.v = [tx * 0.8 + (dx / d) * 0.5, ty * 0.8 + (dy / d) * 0.5, Math.random() * 0.7]; b.state = 1; } } return;
     }
-    let q: V3; if (b.state === 1 && Math.abs(b.v[2]) < 0.25 && traceField([p[0], p[1], p[2] + 0.001], [p[0], p[1], p[2] - 0.004], S.BALL_R)?.kind === 'floor' || (b.state === 1 && onCover(p, b.v))) { const sp = Math.hypot(b.v[0], b.v[1]); if (sp < 0.04) { b.state = 2; return; } const k = Math.max(0, 1 - (1.1 * h) / sp); b.v = [b.v[0] * k, b.v[1] * k, 0]; q = [p[0] + b.v[0] * h, p[1] + b.v[1] * h, p[2]]; } else q = integrateBall(p, b.v, h);
+    let q: V3; if (b.state === 1 && Math.abs(b.v[2]) < 0.25 && traceField([p[0], p[1], p[2] + 0.001], [p[0], p[1], p[2] - 0.004], S.BALL_R)?.kind === 'floor' || (b.state === 1 && onCover(p, b.v))) { const sp = Math.hypot(b.v[0], b.v[1]); if (sp < 0.04) { b.state = 2; return; } const k = Math.max(0, 1 - (1.1 * h) / sp); b.v = [b.v[0] * k, b.v[1] * k, 0]; q = [p[0] + b.v[0] * h, p[1] + b.v[1] * h, p[2]]; } else q = integrateBall(p, b.v, h, this.lab);
     const f = traceField(p, q, S.BALL_R); let ft = f ? f.t : 2, rn: V3 | null = null;
     robots.forEach((r, i) => { if (i === b.team && b.age < 0.06) return; const hit = traceRobot(p, q, b.state === 0 ? poseOf(r) : prev[i], poseOf(r)); if (hit && hit.t < ft) { ft = hit.t; rn = hit.n; } });
     const nrm = rn ?? f?.n; if (!nrm || ft > 1) { b.p = q; if (b.state === 0 && Math.hypot(...b.v) < 4) b.state = 1; return; }

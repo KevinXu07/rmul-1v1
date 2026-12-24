@@ -1,3 +1,4 @@
+import type { Lab } from './lab.ts';
 /** 单台机器人的可序列化状态与运动/发射推进。服务端与客户端预测共用同一份代码。 */
 import { clamp, gauss, wrap, type V2, type V3 } from './math.ts';
 import { COVER_H, COVER_PARTS, FIELD_HALF, type Convex } from './field.ts';
@@ -51,7 +52,7 @@ export const SPEED = 3.0, SPEED_BOOST = 4.0;
 export const spinRate = (t: number) => 9.6 + 2.0 * Math.sin(t * 2.1);
 
 /** 底盘、功率、云台推进一个 tick。t 为本局时间（秒） */
-export function stepMotion(r: Robot, u: Input, t: number, rules: Rules, load: Loadout, live: boolean): void {
+export function stepMotion(r: Robot, u: Input, t: number, rules: Rules, load: Loadout, live: boolean, env?: Lab, target = false): void {
   const dt = S.TICK;
   const alive = r.hp > 0 && !r.offline;
   const driving = alive && live && r.cut <= t;
@@ -63,7 +64,14 @@ export function stepMotion(r: Robot, u: Input, t: number, rules: Rules, load: Lo
     const top = (boosting || !load.powerGuard ? SPEED_BOOST : SPEED) * (u.spin && load.powerGuard ? 0.72 : 1);
     const c = Math.cos(r.gy), s = Math.sin(r.gy);
     vtx = (mx * c - my * s) * top; vty = (mx * s + my * c) * top;
-    if (u.spin) wt = spinRate(t);
+    if (u.spin) {
+      wt = spinRate(t);
+      if (target && env) {
+        const scale = env.spin === 'reverse' ? (Math.floor(t / env.interval) % 2 ? -1 : 1)
+          : env.spin === 'variable' ? 0.8 + 0.2 * Math.sin(t * 3.2) : 1;
+        wt = env.omega * scale;
+      }
+    }
     else {
       // 底盘跟随云台：四面对称，取最近的 90° 朝向
       const e = wrap(r.gy - r.yaw); const q = e - (Math.PI / 2) * Math.round(e / (Math.PI / 2));
@@ -75,7 +83,7 @@ export function stepMotion(r: Robot, u: Input, t: number, rules: Rules, load: Lo
   const tx = vtx * c + vty * s, ty = -vtx * s + vty * c;
   const tq = [0, 0, 0, 0], om = [0, 0, 0, 0];
   let A = 0, B = 0, core = P_IDLE;
-  const grip = (MU * S.MASS * S.GRAVITY / 4) * S.WHEEL_R;
+  const grip = ((env?.grip ?? MU) * S.MASS * (env?.gravity ?? S.GRAVITY) / 4) * S.WHEEL_R;
   for (let i = 0; i < 4; i++) {
     const [px, py, a] = S.WHEELS[i]; const dx = Math.cos(a), dy = Math.sin(a); const arm = px * dy - py * dx;
     om[i] = (bx * dx + by * dy + r.w * arm) / S.WHEEL_R;
@@ -105,7 +113,7 @@ export function stepMotion(r: Robot, u: Input, t: number, rules: Rules, load: Lo
 
   let fx = 0, fy = 0, tz = 0;
   for (let i = 0; i < 4; i++) { const [px, py, a] = S.WHEELS[i]; const dx = Math.cos(a), dy = Math.sin(a); const f = tq[i] / S.WHEEL_R; fx += f * dx; fy += f * dy; tz += f * (px * dy - py * dx); }
-  const sp = Math.hypot(bx, by); const roll = driving ? 5 : 26;
+  const sp = Math.hypot(bx, by); const roll = driving ? (env?.roll ?? 5) : 26;
   if (sp > 1e-4) { const k = Math.min(roll, (sp * S.MASS) / dt) / sp; fx -= bx * k; fy -= by * k; }
   tz -= clamp(r.w * S.INERTIA / dt, -(driving ? 0.3 : 3), driving ? 0.3 : 3);
   r.vx += ((fx * c - fy * s) / S.MASS) * dt; r.vy += ((fx * s + fy * c) / S.MASS) * dt; r.w += (tz / S.INERTIA) * dt;
@@ -146,12 +154,12 @@ export function muzzlePose(r: Robot): { p: V3; d: V3; side: V3; up: V3 } {
 }
 
 /** 发射机构：弹频、热量、弹速超限。返回射出的弹丸 */
-export function stepWeapon(r: Robot, u: Input, t: number, rules: Rules, load: Loadout, team: 0 | 1, seed: number): Shot | null {
+export function stepWeapon(r: Robot, u: Input, t: number, rules: Rules, load: Loadout, team: 0 | 1, seed: number, env?: Lab): Shot | null {
   if (!u.fire || t < r.nextFire || !canFire(r, t)) return null;
   if (load.heatGuard && r.heat + rules.heatPerShot > rules.heatLimit) return null;
   const n = r.shots;
-  const speed = load.muzzle + S.SPEED_SIGMA * gauss(seed + team * 7919, n, 0);
-  const ey = S.DISPERSION * gauss(seed + team * 7919, n, 1), ep = S.DISPERSION * gauss(seed + team * 7919, n, 2);
+  const speed = load.muzzle + (env?.sigma ?? S.SPEED_SIGMA) * gauss(seed + team * 7919, n, 0);
+  const ey = (env ? env.spread / 1000 : S.DISPERSION) * gauss(seed + team * 7919, n, 1), ep = (env ? env.spread / 1000 : S.DISPERSION) * gauss(seed + team * 7919, n, 2);
   const m = muzzlePose(r);
   const d: V3 = [0, 1, 2].map((i) => m.d[i] + m.side[i] * ey + m.up[i] * ep) as V3;
   const l = Math.hypot(d[0], d[1], d[2]);
@@ -308,7 +316,16 @@ export function traceRobot(p: V3, q: V3, A: Pose, B: Pose, r = S.BALL_R): BodyHi
   return best;
 }
 
-export function integrateBall(p: V3, v: V3, dt: number): V3 {
+export function integrateBall(p: V3, v: V3, dt: number, env?: Lab): V3 {
+  if (env) {
+    // 中点法，空气阻力按相对于风场的速度计算。
+    const x = v[0] - env.windX, y = v[1] - env.windY, z = v[2];
+    const k = env.drag * Math.hypot(x, y, z) * dt / 2;
+    const a = x * (1-k), b = y * (1-k), c = z * (1-k) - env.gravity * dt / 2;
+    const d = env.drag * Math.hypot(a, b, c) * dt;
+    v[0] -= d*a; v[1] -= d*b; v[2] -= d*c + env.gravity*dt;
+    return [p[0]+(a+env.windX)*dt, p[1]+(b+env.windY)*dt, p[2]+c*dt];
+  }
   const sp = Math.hypot(v[0], v[1], v[2]);
   v[0] -= S.BALL_DRAG * sp * v[0] * dt; v[1] -= S.BALL_DRAG * sp * v[1] * dt; v[2] -= (S.GRAVITY + S.BALL_DRAG * sp * v[2]) * dt;
   return [p[0] + v[0] * dt, p[1] + v[1] * dt, p[2] + v[2] * dt];

@@ -1,3 +1,4 @@
+import type { Lab } from '../shared/lab.ts';
 /** 镜头：第一视角图传、第三人称、转播机位、开场、击毁子弹时间 */
 import * as THREE from 'three';
 import type { Stage } from './render/stage.ts';
@@ -13,17 +14,17 @@ const v3 = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
 
 export class Replay {
   T: number; T0: number; Tshot: number; Thit: number; T1: number; path: V3[] = []; victim: 0 | 1; done = false; lastT: number; dir: V3; side: number; hit: V3;
-  constructor(shot: Extract<GameEvent, { e: 'shot' }>, Tshot: number, hit: Extract<GameEvent, { e: 'hit' }>, Thit: number) {
-    this.Tshot = Tshot; this.Thit = Thit; this.T0 = Tshot - 62; this.T1 = Thit + 95; this.T = this.lastT = this.T0; this.victim = hit.team; this.hit = hit.p; let p: V3 = [...shot.p]; const v: V3 = [...shot.v]; const n = Math.max(1, Math.round((Thit - Tshot) * 4)); this.path.push(p); for (let i = 0; i < n; i++) { p = integrateBall(p, v, TICK / 4); this.path.push(p); } const l = Math.hypot(shot.v[0], shot.v[1]); this.dir = [shot.v[0] / l, shot.v[1] / l, 0]; this.side = hit.p[0] * -this.dir[1] + hit.p[1] * this.dir[0] > 0 ? -1 : 1;
+  constructor(shot: Extract<GameEvent, { e: 'shot' }>, Tshot: number, hit: Extract<GameEvent, { e: 'hit' }>, Thit: number, lab?: Lab) {
+    this.Tshot = Tshot; this.Thit = Thit; this.T0 = Tshot - 62; this.T1 = Thit + 95; this.T = this.lastT = this.T0; this.victim = hit.team; this.hit = hit.p; let p: V3 = [...shot.p]; const v: V3 = [...shot.v]; const n = Math.max(1, Math.round((Thit - Tshot) * 4)); this.path.push(p); for (let i = 0; i < n; i++) { p = integrateBall(p, v, TICK / 4, lab); this.path.push(p); } const l = Math.hypot(shot.v[0], shot.v[1]); this.dir = [shot.v[0] / l, shot.v[1] / l, 0]; this.side = hit.p[0] * -this.dir[1] + hit.p[1] * this.dir[0] > 0 ? -1 : 1;
   }
   get speed(): number { const T = this.T; if (T < this.Tshot - 6) return 0.34; if (T < this.Thit + 1.5) return Math.min(0.06, (this.Thit - this.Tshot) / 2.1 / 120); return lerp(0.10, 0.5, smooth((T - this.Thit) / 60)); }
   advance(dt: number): void { this.lastT = this.T; this.T += (dt / TICK) * this.speed; if (this.T >= this.T1) this.done = true; }
   ball(T: number): V3 { const i = Math.max(0, Math.min(this.path.length - 1, (T - this.Tshot) * 4)); const a = Math.floor(i), b = Math.min(this.path.length - 1, a + 1), k = i - a; return [0, 1, 2].map((j) => lerp(this.path[a][j], this.path[b][j], k)) as V3; }
 }
 /** 从时间线里找出致命一发 */
-export function findKill(tl: Timeline): Replay | null {
+export function findKill(tl: Timeline, lab?: Lab): Replay | null {
   const L = tl.log; let i = L.length - 1; while (i >= 0 && L[i].ev.e !== 'dead') i--; if (i < 0) return null; const dead = L[i].ev as Extract<GameEvent, { e: 'dead' }>;
-  let j = i; while (j >= 0 && !(L[j].ev.e === 'hit' && (L[j].ev as { ok: boolean }).ok && (L[j].ev as { team: number }).team === dead.team)) j--; if (j < 0 || L[i].T - L[j].T > 2) return null; const hit = L[j].ev as Extract<GameEvent, { e: 'hit' }>; const s = L.find((q) => q.ev.e === 'shot' && q.ev.id === hit.id && L[j].T - q.T < 120); return s ? new Replay(s.ev as Extract<GameEvent, { e: 'shot' }>, s.T, hit, L[j].T) : null;
+  let j = i; while (j >= 0 && !(L[j].ev.e === 'hit' && (L[j].ev as { ok: boolean }).ok && (L[j].ev as { team: number }).team === dead.team)) j--; if (j < 0 || L[i].T - L[j].T > 2) return null; const hit = L[j].ev as Extract<GameEvent, { e: 'hit' }>; const s = L.find((q) => q.ev.e === 'shot' && q.ev.id === hit.id && L[j].T - q.T < 120); return s ? new Replay(s.ev as Extract<GameEvent, { e: 'shot' }>, s.T, hit, L[j].T, lab) : null;
 }
 
 export class Director {
@@ -67,7 +68,7 @@ export class Director {
   /** 当前云台指向的弹着点（屏幕归一化坐标），供准星使用 */
   impact(st: Stage, me: Robot, enemy: Robot, speed: number): { x: number; y: number; dist: number; enemy: boolean } | null {
     const m = muzzlePose(me); let p: V3 = m.p; const v: V3 = [m.d[0] * speed + me.vx, m.d[1] * speed + me.vy, m.d[2] * speed]; let on = false, d = 0;
-    for (let i = 0; i < 90; i++) { const q = integrateBall(p, v, TICK); const f = traceField(p, q, 0), h = traceRobot(p, q, poseOf(enemy), poseOf(enemy)); if (h && (!f || h.t < f.t)) { on = true; p = [p[0] + (q[0] - p[0]) * h.t, p[1] + (q[1] - p[1]) * h.t, p[2] + (q[2] - p[2]) * h.t]; break; } if (f) { p = [p[0] + (q[0] - p[0]) * f.t, p[1] + (q[1] - p[1]) * f.t, p[2] + (q[2] - p[2]) * f.t]; break; } p = q; if (Math.hypot(p[0] - me.x, p[1] - me.y) > 9) break; }
+    for (let i = 0; i < 90; i++) { const q = integrateBall(p, v, TICK, st.fx.lab); const f = traceField(p, q, 0), h = traceRobot(p, q, poseOf(enemy), poseOf(enemy)); if (h && (!f || h.t < f.t)) { on = true; p = [p[0] + (q[0] - p[0]) * h.t, p[1] + (q[1] - p[1]) * h.t, p[2] + (q[2] - p[2]) * h.t]; break; } if (f) { p = [p[0] + (q[0] - p[0]) * f.t, p[1] + (q[1] - p[1]) * f.t, p[2] + (q[2] - p[2]) * f.t]; break; } p = q; if (Math.hypot(p[0] - me.x, p[1] - me.y) > 9) break; }
     d = Math.hypot(p[0] - m.p[0], p[1] - m.p[1], p[2] - m.p[2]); const c = st.camera; c.updateMatrixWorld(); const s = v3(...p).project(c); if (s.z > 1) return null; return { x: s.x, y: s.y, dist: d, enemy: on };
   }
 }

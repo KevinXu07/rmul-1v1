@@ -1,3 +1,4 @@
+import { LabTrace, type Lab } from '../shared/lab.ts';
 /** 会话：LocalSession 在浏览器内跑完整裁判内核；RemoteSession 对己方做预测校正、对敌方做插值 */
 import { DEFAULT_CONFIG, Match, type MatchConfig, type Meta, type Phase, type Snap } from '../shared/match.ts';
 import { collideField, collideRobots, poseOf, stepMotion, stepReferee10Hz, stepWeapon, unpack, type Input, type Loadout, type Pose, type Robot } from '../shared/robot.ts';
@@ -41,9 +42,11 @@ export abstract class Session {
 const track = (r: Robot, t: number): Track => ({ t, x: r.x, y: r.y, vx: r.vx, vy: r.vy, yaw: r.yaw, w: r.w });
 
 export class LocalSession extends Session {
+  override get rules(): Rules { return this.match.world.rules; }
+  trace = new LabTrace();
   readonly remote = false; match: Match; private acc = 0; private seq = 0;
-  constructor(cfg: MatchConfig, me: { name: string; load: Loadout; team: 0 | 1 } | null, bots: [Level, Level]) {
-    super(); this.match = new Match(cfg, (Math.random() * 2 ** 31) | 0); this.team = me ? me.team : -1;
+  constructor(cfg: MatchConfig, me: { name: string; load: Loadout; team: 0 | 1 } | null, bots: [Level, Level], lab?: Lab) {
+    super(); this.match = new Match(cfg, lab?.seed ?? ((Math.random() * 2 ** 31) | 0), lab); this.team = me ? me.team : -1;
     for (const i of [0, 1] as const) if (me && i === me.team) this.match.join(i, me.name, me.load); else this.match.addBot(i, bots[i]); this.meta = this.match.meta;
   }
   update(dt: number, input: InputFn): Frame | null {
@@ -51,7 +54,10 @@ export class LocalSession extends Session {
     while (this.acc >= TICK || !this.timeline.last) {
       this.acc = Math.max(0, this.acc - TICK);
       if (this.team >= 0) { const w = m.world, me = this.team as 0 | 1, e = (1 - me) as 0 | 1; const u = input(w.robots[me], track(w.robots[e], w.t), w.t); u.seq = ++this.seq; m.input(me, [u]); }
-      m.step(); const s: Snap = { T: m.ticks, ph: m.phase, left: 0, t: 0, seed: 0, r: [[], []], ack: [0, 0], ev: [], load: m.world.load }; const full = m.snapshot(); s.left = full.left; s.t = full.t;
+      const record = m.lab && m.phase === 'fight' && this.team >= 0;
+      m.step();
+      if (record && m.lab) this.trace.record((m.world.tick - m.world.startTick) * TICK, m.world.robots[1 - this.team], m.lab);
+      const s: Snap = { T: m.ticks, ph: m.phase, left: 0, t: 0, seed: 0, r: [[], []], ack: [0, 0], ev: [], load: m.world.load }; const full = m.snapshot(); s.left = full.left; s.t = full.t;
       this.timeline.push({ T: m.ticks, robots: [{ ...m.world.robots[0] }, { ...m.world.robots[1] }], ph: m.phase, left: s.left, t: s.t }, full.ev); this.events.push(...full.ev);
       if (m.metaDirty) { m.metaDirty = false; this.meta = m.meta; this.onMeta(m.meta); }
     }
@@ -61,7 +67,7 @@ export class LocalSession extends Session {
   skipToFight(sec: number): void { const m = this.match; let n = 0; while (!(m.phase === 'fight' && m.world.t >= sec) && n++ < 9000) m.step(); m.snapshot(); }
   ready(on: boolean): void { if (this.team >= 0) this.match.ready(this.team as 0 | 1, on); }
   setLoad(l: Loadout): void { if (this.team >= 0) this.match.setLoad(this.team as 0 | 1, l); }
-  rematch(): void { this.match.rematch(); this.timeline = new Timeline(); }
+  rematch(): void { this.trace = new LabTrace(); this.match.rematch(); this.timeline = new Timeline(); }
   close(): void {}
 }
 

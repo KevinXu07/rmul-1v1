@@ -1,3 +1,4 @@
+import { report } from './ui/lab.ts';
 import '@fontsource/zcool-qingke-huangyou/400.css';
 import '@fontsource/league-gothic/400.css';
 import '@fontsource/barlow-semi-condensed/500.css';
@@ -40,7 +41,7 @@ const fps = el('div', 'fps'); fps.hidden = true; const chip = el('div', 'seek');
 const keys = el('div', 'keys'); for (const [k, t] of [['W A S D', '平移'], ['鼠标', '云台'], ['左键', '发射'], ['右键', '按住自瞄'], ['F / 空格', '小陀螺'], ['Shift', '超级电容加速'], ['V', '第一 / 第三视角'], ['Esc', '暂停']]) keys.append(el('kbd', '', k), el('span', '', t));
 
 const menu = new Menu(S, {
-  startBot: () => { audio.start(); if (session?.remote) { setUrl(); menu.room = seeking; } begin(new LocalSession(S.cfg, { name: S.name || '你', load: S.load, team: S.side }, [S.level, S.level]), false); session!.ready(true); enterMatch(); },
+  startBot: (lab) => { audio.start(); if (session?.remote) { setUrl(); menu.room = seeking; } begin(new LocalSession(lab ? { ...S.cfg, series: 'BO1' } : S.cfg, { name: S.name || '你', load: S.load, team: S.side }, lab ? ['target', 'target'] : [S.level, S.level], lab), false); session!.ready(true); enterMatch(); },
   startTrain: () => {
     audio.start(); if (session?.remote) { setUrl(); menu.room = seeking; } const t = new TrainSession(S.cfg, S.train, { name: S.name || '你', load: S.load }, () => controls.lastAim !== null);
     t.core.onSpawn = () => { controls.auto.reset(); stage.robots[1].reset(); }; begin(t, false); enterMatch();
@@ -53,6 +54,7 @@ const menu = new Menu(S, {
 
 function applySettings(): void { director.fov = S.fov; controls.sens = S.csSens; controls.gate = S.gate; audio.setVolume(S.volume); audio.voice = S.voice; if (stage) { stage.dynamic = S.dynamic; if (stage.quality !== S.quality) stage.setQuality(S.quality); } }
 function begin(s: Session, isDemo: boolean): void {
+  stage.fx.lab = s instanceof LocalSession ? s.match.lab : undefined;
   session?.close(); session = s; demo = isDemo; frame = null; prevPose = null; phase = null; phaseSeed = -1; replay = null; replayAt = 0; closeModal(); controls.reset(); stage.fx.clear(); stage.robots.forEach((r) => r.reset()); hud.reset(); s.onMeta = onMeta; s.onNote = (t) => hud.feed(t, 'bad'); if (s.meta) onMeta(s.meta);
 }
 function startDemo(): void { const d = new LocalSession({ ...S.cfg, series: 'BO1', cards: false }, null, ['national', 'national']); d.skipToFight(3); begin(d, true); view = 'cine'; hud.root.hidden = true; }
@@ -93,7 +95,9 @@ function pauseTraining(t: TrainSession): void {
 }
 function showResult(): void {
   const m = session?.meta; if (!m?.final || demo) return; controls.release(); const r = session instanceof RemoteSession && session.team >= 0 ? session : null, me = (r?.team ?? 0) as 0 | 1, foe = (1 - me) as 0 | 1;
-  openModal(resultCard(m, session!.team, { again: () => { session!.rematch(); if (!session!.remote) { closeModal(); session!.ready(true); controls.lock(); } }, next: () => online({ queue: true }), quit }, { voted: !!r?.again[me], asked: !!r?.again[foe], gone: !!r && !m.players[foe].connected, quick: !!r?.quick }));
+  const card = resultCard(m, session!.team, { again: () => { session!.rematch(); if (!session!.remote) { closeModal(); session!.ready(true); controls.lock(); } }, next: () => online({ queue: true }), quit }, { voted: !!r?.again[me], asked: !!r?.again[foe], gone: !!r && !m.players[foe].connected, quick: !!r?.quick });
+  if (session instanceof LocalSession && session.match.lab) card.querySelector('.acts')?.before(report(session.match.lab, session.trace));
+  openModal(card);
 }
 /** 局间整备 */
 function showPrep(): void {
@@ -180,7 +184,7 @@ function step(now: number): void {
   const f = s.update(dt, (me, enemy, t) => (demo ? NO_INPUT : controls.sample(me, enemy, frame ? alive(frame.robots[1 - s.team]) : true, t, S.load.muzzle, s.rules))); if (!f) { stage.render(dt); return; } frame = f;
   if (f.ph !== phase || (s.meta && s.meta.round !== phaseSeed && f.ph === 'prep')) { phaseSeed = s.meta?.round ?? 0; onPhase(f.ph, f); } if (s !== session) return;
   const evs = s.takeEvents(); for (const ev of evs) { if (!replay) visual(ev, 0, demo && !audio.ctx); announce(ev); }
-  if (replayAt && clock >= replayAt) { replayAt = 0; replay = findKill(s.timeline); if (replay) { stage.fx.forget(); stage.robots.forEach((r) => r.reset()); for (const q of s.timeline.log) if (q.ev.e === 'shot' && q.T > replay.T0 - 14 && q.T <= replay.T0) stage.fx.spawn(q.ev.id, q.ev.team, q.ev.p, q.ev.v); } else { pendingShow?.(); pendingShow = null; } }
+  if (replayAt && clock >= replayAt) { replayAt = 0; replay = findKill(s.timeline, stage.fx.lab); if (replay) { stage.fx.forget(); stage.robots.forEach((r) => r.reset()); for (const q of s.timeline.log) if (q.ev.e === 'shot' && q.T > replay.T0 - 14 && q.T <= replay.T0) stage.fx.spawn(q.ev.id, q.ev.team, q.ev.p, q.ev.v); } else { pendingShow?.(); pendingShow = null; } }
   let show = f, vdt = s.paused ? 0 : dt;
   if (replay) { replay.advance(dt); show = s.timeline.sample(replay.T); vdt = dt * replay.speed; for (const q of s.timeline.log) if (q.T > replay.lastT && q.T <= replay.T) visual(q.ev, 0); if (replay.done) { replay = null; pendingShow?.(); pendingShow = null; } }
   const maxHp = s.rules.hp, wake = demo || show.ph !== 'check' ? 1 : Math.min(1, Math.max(0, (5 - show.left) / 1.4));
@@ -190,6 +194,9 @@ function step(now: number): void {
   if (replay) director.replay(stage, replay, show); else if (v === 'intro') director.intro(stage, show, fi, 1 - show.left / (s.meta?.cfg.realPace ? 15 : 5)); else if (v === 'fpv') director.fpv(stage, fi, show.robots[fi], dt); else if (v === 'tps') director.tps(stage, show.robots[fi], dt); else director.cine(stage, show, dt, clock);
   excite *= Math.exp(-dt * 0.5); stage.arena.update(clock, excite); hitFx *= Math.exp(-dt * 8);
   const me = s.team !== -1 ? show.robots[s.team] : null, over = !demo && !replay && show.ph === 'fight' && me !== null && me.heatLock > 0 && me.hp > 0, L = stage.post.link; L.set('uTime', clock % 100); L.set('uFpv', v === 'fpv' && !replay && S.link ? 1 : 0); L.set('uHit', hitFx); L.set('uCut', over && s.rules.overheatView === 'cut' ? 1 : 0); L.set('uDim', over && s.rules.overheatView === 'dim' ? 1 : 0); L.set('uGray', me && !replay && me.hp <= 0 && (v === 'fpv' || v === 'tps') ? 0.9 : 0);
+  const lab = stage.fx.lab;
+  L.set('uGain', lab ? lab.exposure * (1 + lab.flicker / 100 * Math.sin(f.t * Math.PI * 6)) - 1 : 0);
+  L.set('uNoise', (lab?.noise ?? 1) - 1);
   const mt = s.meta; if (mt) stage.arena.board.draw({ names: [mt.players[0].name || '等待对手', mt.players[1].name || '等待对手'], hp: [Math.max(0, Math.round(f.robots[0].hp)), Math.max(0, Math.round(f.robots[1].hp))], max: maxHp, clock: s instanceof TrainSession ? '训练中' : f.ph === 'fight' ? `${Math.floor(Math.ceil(f.left) / 60)}:${String(Math.ceil(f.left) % 60).padStart(2, '0')}` : f.ph === 'count' ? String(Math.ceil(f.left)) : f.ph === 'check' ? '自检中' : f.ph === 'prep' ? '准备中' : '本局结束', title: `${mt.cfg.rule} 赛季 步兵对抗赛`, score: mt.score, sub: mt.cfg.series === 'BO1' ? '单局决胜' : `第 ${mt.round} 局  ${mt.cfg.series}`, urgent: f.ph === 'fight' && f.left < 15 });
   if (audio.ctx) { const c = stage.camera, d = new THREE.Vector3(); c.getWorldDirection(d); audio.listener(c.position, d); show.robots.forEach((r, i) => audio.robot(i, r.x, r.y, Math.hypot(r.vx, r.vy) * (vdt / Math.max(dt, 1e-4)), r.w, show.ph === 'fight' ? 1 : show.ph === 'count' ? 1 - show.left / 5 : 0, r.hp > 0)); audio.crowd(demo ? 0 : excite); }
   if (!demo) hudFrame(f, dt); stage.render(dt); if (showFps) { const q = stage.stats; fps.textContent = `${(1000 / q.ms).toFixed(0)} fps  ${q.ms.toFixed(1)} ms  ×${q.scale.toFixed(2)}  ${q.calls} calls  ${(q.tris / 1e6).toFixed(2)}M tris${s.remote ? `  ping ${s.ping.toFixed(0)} ms` : ''}`; }

@@ -1,3 +1,5 @@
+import { labPanel } from './lab.ts';
+import type { Lab } from '../../shared/lab.ts';
 import { LEVELS, type Level } from '../../shared/ai.ts';
 import type { MatchConfig, Meta } from '../../shared/match.ts';
 import type { RemoteSession } from '../session.ts';
@@ -7,7 +9,7 @@ import { button, el, fineSlider, seg, slider, toggle } from './dom.ts';
 import { saveSettings, SENS_MAX, SENS_MIN, turnCm, type Settings } from './settings.ts';
 import { aimPanel, describeVision } from './aimpanel.ts';
 
-export interface MenuHooks { startBot(): void; startTrain(): void; trainChanged(): void; queue(): void; rawInput(): boolean; create(): void; join(code: string): void; apply(): void; leaveRoom(): void; ready(on: boolean): void; loadChanged(): void }
+export interface MenuHooks { startBot(lab?: Lab): void; startTrain(): void; trainChanged(): void; queue(): void; rawInput(): boolean; create(): void; join(code: string): void; apply(): void; leaveRoom(): void; ready(on: boolean): void; loadChanged(): void }
 type Tab = 'bot' | 'net' | 'train' | 'load' | 'set' | 'thanks';
 /** 带说明的单选列表：难度和靶车动作共用 */
 function choices<T extends string>(label: string, all: Record<T, { name: string; desc: string }>, value: T, on: (v: T) => void): HTMLElement {
@@ -53,7 +55,14 @@ export class Menu {
   private bot(): HTMLElement[] {
     return [choices<Level>('对手难度', LEVELS, this.s.level, (v) => { this.s.level = v; this.save(); }), seg('出场', [[0, '红方'], [1, '蓝方']], this.s.side, (v) => { this.s.side = v as 0 | 1; this.save(); }), ...this.cfgRows(), button('开始比赛', 'go', () => this.h.startBot())];
   }
-  private train(): HTMLElement[] { return [...this.trainRows((e) => this.body.replaceChildren(...e), () => this.show('train')), button('开始训练', 'go', () => this.h.startTrain())]; }
+  private train(): HTMLElement[] {
+    const back = () => this.show('train');
+    return [
+      ...this.trainRows((e) => this.body.replaceChildren(...e), back),
+      button('定时靶场 · 自定义环境', 'link tunes', () => this.body.replaceChildren(labPanel(cfg => this.h.startBot(cfg), back))),
+      button('开始训练', 'go', () => this.h.startTrain()),
+    ];
+  }
   /** 训练选项，菜单和训练中的暂停面板共用。swap 用来把整块内容换成自瞄参数页 */
   trainRows(swap: (e: HTMLElement[]) => void, back: () => void): HTMLElement[] {
     const c = () => this.s.train, set = (p: Partial<TrainConfig>) => { this.s.train = { ...c(), ...p }; this.save(); this.h.trainChanged(); }; const speed = seg('靶车速度', SPEEDS.map((v, i): [number, string] => [v, ['慢', '中', '快'][i]]), c().speed, (v) => set({ speed: v })); speed.hidden = !DRILLS[c().drill].moves;
