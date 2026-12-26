@@ -1,12 +1,12 @@
 import { LEVELS, type Level } from '../../shared/ai.ts';
 import type { MatchConfig, Meta } from '../../shared/match.ts';
 import type { RemoteSession } from '../session.ts';
-import { RANK, type Board, type BoardRow, type Stats } from '../../shared/protocol.ts';
+import { RANK, type Banned, type Board, type BoardRow, type Stats } from '../../shared/protocol.ts';
 import { DISTS, DRILLS, SPEEDS, type Drill, type TrainConfig } from '../../shared/training.ts';
 import { button, el, fineSlider, nameTag, seg, slider, toggle } from './dom.ts';
 import { saveSettings, SENS_MAX, SENS_MIN, turnCm, type Settings } from './settings.ts';
 import { aimPanel, describeVision } from './aimpanel.ts';
-import { fetchBoard } from '../ranks.ts';
+import { fetchBanned, fetchBoard } from '../ranks.ts';
 import { describeProg, progPanel } from './progpanel.ts';
 import type { Program } from '../program.ts';
 import { CHANGELOG, entryText, type News } from '../changelog.ts';
@@ -28,7 +28,7 @@ export function overspeedChance(m: number, shots: number): number { const z = (2
 
 const side = (aim: boolean): string => (aim ? t('使用自瞄') : t('不使用自瞄'));
 export class Menu {
-  root = el('section', 'menu'); private body = el('div', 'panel'); private tabs = el('nav', 'tabs'); private s: Settings; private h: MenuHooks; private tab: Tab = 'bot'; private error = el('p', 'error'); private online = el('p', 'online'); private news = el('div', 'news'); private timer: HTMLElement | null = null; private why = ''; room: RemoteSession | null = null; private mine = false; /** 正在看哪个榜，没选过就跟着匹配的选择 */ private rankAim: boolean | null = null;
+  root = el('section', 'menu'); private body = el('div', 'panel'); private tabs = el('nav', 'tabs'); private s: Settings; private h: MenuHooks; private tab: Tab = 'bot'; private error = el('p', 'error'); private online = el('p', 'online'); private news = el('div', 'news'); private timer: HTMLElement | null = null; private why = ''; room: RemoteSession | null = null; private mine = false; /** 正在看哪个榜，没选过就跟着匹配的选择 */ /** 排行页在看哪个：使用自瞄、不使用自瞄、封神榜 */ private rankTab?: 'on' | 'off' | 'ban';
   constructor(s: Settings, h: MenuHooks) {
     this.s = s; this.h = h; this.error.setAttribute('role', 'alert');
     this.root.append(el('header', '', el('h1', '', t('步兵对抗赛')), el('p', 'sub', t('5 × 5 米场地，两分钟，200 血量。打空对方血条，或在哨响时剩得更多。')), this.online, el('nav', 'langs', ...this.others())), this.news, this.tabs, this.body, this.error, el('div', 'foot', button(t('更新日志'), 'link', () => this.show('log')), button(t('致谢'), 'link', () => this.show('thanks')))); this.newsBar(); this.show('bot');
@@ -85,20 +85,30 @@ export class Menu {
     return [...this.nameRow(), seg(t('自瞄'), [[1, t('使用')], [0, t('不使用')]], +s.quickAim, (v) => { s.quickAim = v === 1; this.save(); upd(); }), button(t('在线匹配'), 'go', () => this.h.queue()), about, ...(this.s.prog.use === 'builtin' ? [] : [el('p', 'note', t('现在用自己写的自瞄（{0}）。要换回自带的，去“整备”里改。', describeProg(this.s.prog)))]), el('div', 'or', t('和朋友打')), el('div', 'join', code, button(t('加入房间'), 'sec', go)), button(t('创建房间'), 'sec wide', () => this.body.replaceChildren(...this.newRoom()))];
   }
   private rank(): HTMLElement[] {
-    this.rankAim ??= this.s.quickAim; const box = el('div', 'board'); let n = 0;
-    const load = (): void => { const id = ++n, aim = this.rankAim!; box.replaceChildren(el('p', 'note', t('正在读取…'))); void fetchBoard(aim).then((b) => { if (id === n && box.isConnected) box.replaceChildren(...this.boardView(b, aim, load)); }); }; load();
-    return [seg(t('榜单'), [[1, side(true)], [0, side(false)]], +this.rankAim, (v) => { this.rankAim = v === 1; load(); }), box];
+    this.rankTab ??= this.s.quickAim ? 'on' : 'off'; const box = el('div', 'board'); let n = 0;
+    const load = (): void => {
+      const id = ++n, tab = this.rankTab!, put = (L: HTMLElement[]): void => { if (id === n && box.isConnected) box.replaceChildren(...L); }; box.replaceChildren(el('p', 'note', t('正在读取…')));
+      if (tab === 'ban') void fetchBanned().then((L) => put(this.wallView(L, load))); else void fetchBoard(tab === 'on').then((b) => put(this.boardView(b, tab === 'on', load)));
+    }; load();
+    const pick = seg(t('榜单'), [['on', side(true)], ['off', side(false)], ['ban', t('封神榜')]], this.rankTab, (v) => { this.rankTab = v; load(); }); pick.classList.add('full'); return [pick, box];
   }
   /** 自己的编号：昵称会重、会改，找管理员时报这个 */
   private idRow(id: string): HTMLElement {
     const cp = button(t('复制'), 'link', async () => { try { await navigator.clipboard.writeText(id); } catch { getSelection()?.selectAllChildren(code); document.execCommand('copy'); } cp.textContent = t('已复制'); setTimeout(() => { cp.textContent = t('复制'); }, 1600); }), code = el('code', '', id);
     return el('p', 'note myid', t('你的编号：'), code, cp);
   }
+  /** 封神榜：被管理员封掉的人和原因，给大家提个醒 */
+  private wallView(L: Banned[] | null, load: () => void): HTMLElement[] {
+    if (!L) return this.unread(load); const day = (at: number): string => { const d = new Date(at); return dateText([d.getFullYear(), d.getMonth() + 1, d.getDate()].join('-')); };
+    return [el('p', 'note', t('刷分、昵称违规的玩家会被管理员封到这里，请公平对战。')), L.length ? el('ol', 'wall', ...L.map((b) => el('li', '', el('div', '', el('b', '', b.name), el('time', '', day(b.at))), el('p', '', b.why.map((w) => tr(w)).join(t('；'))), el('code', '', b.id)))) : el('p', 'empty', t('还没有人被封'))];
+  }
+  private unread(load: () => void): HTMLElement[] { return [el('p', 'note', t('读取不到排行榜，可能是服务器没有启用，或者网络断了。')), button(t('重新读取'), 'sec', load)]; }
   private boardView(b: Board | null, aim: boolean, load: () => void): HTMLElement[] {
-    if (!b) return [el('p', 'note', t('读取不到排行榜，可能是服务器没有启用，或者网络断了。')), button(t('重新读取'), 'sec', load)];
+    if (!b) return this.unread(load);
     const line = (q: BoardRow) => { const name = el('div', '', el('span', '', q.name)); if (q.dev) name.append(el('i', 'dev', t('开发者'))); if (q.prog) { const tag = el('i', '', t('自接自瞄')); tag.dataset.tip = t('这位玩家用的是自己接入的自瞄算法，不是游戏自带的'); name.append(tag); } return el('tr', q.me ? 'me' : '', el('td', '', q.rank ? String(q.rank) : '—'), el('td', '', name), el('td', '', String(q.rating)), el('td', '', String(q.games)), el('td', '', `${Math.round((q.wins / q.games) * 100)}%`)); };
     const out: HTMLElement[] = [], left = RANK.need - (b.me?.games ?? 0);
     if (b.warn) out.push(el('p', 'note bad', t('你的昵称“{0}”违规，已警告并清空你的排行榜成绩。换一个文明的昵称才能继续匹配。', b.warn)));
+    if (b.notice) out.push(el('p', 'note bad', t('管理员警告：{0}', tr(b.notice))));
     if (b.me && !b.me.rank) out.push(el('p', 'note', left > 0 ? t('你现在 {0} 分，再打 {1} 局在线匹配就能上榜。', b.me.rating, left) : t('你现在 {0} 分，暂时没有显示在榜上。', b.me.rating))); else if (!b.me) out.push(el('p', 'note', t('你还没有计分的对局，打满 {0} 局在线匹配就能上榜。', RANK.need)));
     if (b.top.length) { const body = el('tbody', '', ...b.top.map(line)); if (b.me?.rank && b.me.rank > b.top.length) body.append(line(b.me)); out.push(el('table', '', el('thead', '', el('tr', '', ...['', t('名字'), t('等级分'), t('局数'), t('胜率')].map((t) => el('th', '', t)))), body)); } else out.push(el('p', 'empty', t('还没有人上榜')));
     if (b.top.some((q) => q.prog)) out.push(el('p', 'note', t('标“自接自瞄”的玩家，最近一局用的是自己接入的自瞄算法，不是游戏自带的。'))); // 手机上没有悬停，这里也写一遍
@@ -163,6 +173,8 @@ export class Menu {
 /** 结算时另一方的状态：voted 我已同意，asked 对方已同意，gone 对方走了，quick 是匹配来的 */
 export interface AfterState { voted: boolean; asked: boolean; gone: boolean; quick: boolean; /** 等级分变化，没有就留空 */ rated: string; chat: HTMLElement }
 
+/** 管理员写给他的警告 */
+export function warnCard(text: string, close: () => void): HTMLElement { const c = el('section', 'sheet warned', el('h2', '', t('管理员警告')), el('p', '', text), el('p', 'note', t('你已从两个排行榜上隐藏，昵称、编号和原因公布在封神榜上。')), button(t('我知道了'), 'go', close)); c.setAttribute('role', 'alertdialog'); c.setAttribute('aria-label', t('管理员警告')); return c; }
 export function resultCard(m: Meta, team: number, hooks: { again(): void; next(): void; quit(): void }, st: AfterState): HTMLElement {
   const f = m.final!, win = team >= 0 ? (f.winner === -1 ? t('平局') : f.winner === team ? t('胜利') : t('落败')) : f.winner === -1 ? t('平局') : f.winner ? t('蓝方胜') : t('红方胜'); const c = el('section', `result ${f.winner === 0 ? 'w0' : f.winner === 1 ? 'w1' : ''}`); c.append(el('h2', '', win), el('p', 'sub', tr(f.reason)));
   const table = el('table'); table.append(el('thead', '', el('tr', '', el('th', '', ''), ...m.players.map((p, i) => el('th', `t${i}`, ...nameTag(p.name, p.dev)))))); const b = el('tbody'); const sum = (k: 'dealt' | 'shots' | 'hits' | 'healed', i: number) => m.results.reduce((s, r) => s + r[k][i], 0); const row = (l: string, g: (i: 0 | 1) => string) => b.append(el('tr', '', el('td', '', l), el('td', '', g(0)), el('td', '', g(1))));

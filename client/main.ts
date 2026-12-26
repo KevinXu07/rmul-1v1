@@ -11,7 +11,7 @@ import { Controls } from './input.ts';
 import { Director, findKill, Replay, type View } from './director.ts';
 import { LocalSession, posePair, RemoteSession, TrainSession, type Frame, type Session, type Team } from './session.ts';
 import { Hud } from './ui/hud.ts';
-import { Menu, resultCard } from './ui/menu.ts';
+import { Menu, resultCard, warnCard } from './ui/menu.ts';
 import { button, el } from './ui/dom.ts';
 import { TrainHud } from './ui/trainhud.ts';
 import { ChatBox } from './ui/chat.ts';
@@ -87,9 +87,10 @@ function online(opt: { cfg: typeof S.cfg } | { code: string } | { queue: true; a
     const mine = by === r.team, name = mine ? t('你') : r.meta?.players[by].name ?? ''; chat.add(name, by, i); audio.chat(mine);
   };
   r.onQueued = (back) => { if (r === session) { session = null; seeking = r; quit(); menu.setRoom(r, back); } else menu.refreshRoom(); };
-  r.onError = (m) => {
-    if (r === seeking) { stopSeeking(); if (menu.room === r) menu.setRoom(null); if (demo) { menu.show('net'); menu.fail(m); } else hud.feed(m, 'bad'); }
-    else if (r === session) { if (r.quick) setUrl(); toMenu(); menu.show('net'); menu.fail(m); }
+  r.onError = (m, warn) => {
+    const tell = (): void => { menu.show('net'); if (warn) openModal(warnCard(m, closeModal)); else menu.fail(m); };
+    if (r === seeking) { stopSeeking(); if (menu.room === r) menu.setRoom(null); if (demo) tell(); else hud.feed(m, 'bad'); }
+    else if (r === session) { if (r.quick) setUrl(); toMenu(); tell(); }
   };
   if ('queue' in opt) { seeking = r; menu.setRoom(r); } else enterRoom(r);
 }

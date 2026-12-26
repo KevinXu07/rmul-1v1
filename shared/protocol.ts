@@ -12,7 +12,7 @@ export type ServerMsg =
   | { k: 'joined'; code: string; team: 0 | 1 | -1; token: string; lan?: string[]; quick?: boolean }
   /** n 是同一种排队的人数，other 是另一种的人数 */
   | { k: 'queued'; n: number; other?: number; full: boolean; again?: string }
-  | { k: 'meta'; m: Meta; spectators: number } | { k: 's'; s: Snap } | { k: 'pong'; c: number } | { k: 'err'; m: string } | { k: 'rematch'; by: 0 | 1 }
+  | { k: 'meta'; m: Meta; spectators: number } | { k: 's'; s: Snap } | { k: 'pong'; c: number } | { k: 'err'; m: string; /** 这是管理员写给他的警告，要弹出来 */ warn?: boolean } | { k: 'rematch'; by: 0 | 1 }
   /** 有人发了快捷短语，i 是 SAYS 里的编号 */
   | { k: 'say'; by: 0 | 1; i: number }
   /** 匹配对局打完后的等级分：变化、现在的分、累计局数，按红蓝排列；不计分时给原因 */
@@ -36,4 +36,6 @@ export interface Stats { online: number; playing: number; waiting: number }
 export const RANK = { need: 5, days: 30 };
 /** /leaderboard 返回的排行榜，?aim=0 是不使用自瞄的榜，不带参数是使用自瞄的榜。rank 为 0 表示还没上榜；prog 表示最近一局用了自己写的自瞄程序 */
 export interface BoardRow { rank: number; name: string; rating: number; games: number; wins: number; prog: boolean; me?: boolean; /** 本站开发者 */ dev?: boolean }
-export interface Board { total: number; top: BoardRow[]; me: BoardRow | null; /** 查询者因为昵称违规被警告过，这里是那个昵称。换名字打过一局计分的就不再带 */ warn?: string; /** 查询者自己的编号，只发给本人，联系管理员时用 */ id?: string }
+/** /banned 返回的封神榜：被管理员封掉的人，为什么、什么时候 */
+export interface Banned { id: string; name: string; why: string[]; at: number }
+export interface Board { total: number; top: BoardRow[]; me: BoardRow | null; /** 查询者因为昵称违规被警告过，这里是那个昵称。换名字打过一局计分的就不再带 */ warn?: string; /** 管理员写给查询者的警告，恢复显示以后就不再带 */ notice?: string; /** 查询者自己的编号，只发给本人，联系管理员时用 */ id?: string }

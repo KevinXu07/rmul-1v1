@@ -24,7 +24,11 @@ let draining = false; const ranks = openRanks();
 /** 昵称有没有被管理员判过违规、这个人有没有被警告。数据库出错时放行，不影响打比赛 */
 const banned = (name: string): boolean => { try { return ranks?.banned(name) ?? false; } catch (e) { console.error('昵称检查失败', e); return false; } };
 const isDev = (id: string): boolean => { try { return !!id && (ranks?.isDev(id) ?? false); } catch { return false; } };
-const warned = (id: string): boolean => { try { return !!id && (ranks?.warns(id) ?? 0) > 0; } catch { return false; } };
+const warned = (id: string): boolean => { try { return !!id && (ranks?.misnamed(id) ?? false); } catch { return false; } };
+/** 管理员的警告本人还没看过：拦一次给他看，再点就能继续。数据库出错时放行 */
+function caution(c: Client): boolean {
+  try { const w = c.id ? ranks?.notice(c.id) : undefined; if (!w || w.seen) return false; ranks!.saw(c.id); send(c, { k: 'err', m: w.text, warn: true }); return true; } catch (e) { console.error('警告读取失败', e); return false; }
+}
 
 const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { allow: 'GET, HEAD' }).end(); return; }
@@ -32,8 +36,12 @@ const server = http.createServer((req, res) => {
   try { path = decodeURIComponent(new URL(req.url ?? '/', 'http://x').pathname); } catch { res.writeHead(400).end(); return; }
   if (path === '/healthz') { res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify({ ok: true, rooms: rooms.size, draining })); return; }
   if (path === '/stats') { seen(new URL(req.url ?? '/', 'http://x').searchParams.get('id') ?? '', ipKey(clientIp(req))); res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(stats())); return; }
+  if (path === '/banned') {
+    let b: string; try { if (!ranks) throw new Error('off'); b = JSON.stringify(ranks.wall()); } catch (e) { if (ranks) console.error('封神榜读取失败', e); res.writeHead(503, { 'cache-control': 'no-store' }).end(); return; }
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(b); return;
+  }
   if (path === '/leaderboard') {
-    const key = cleanKey(req.headers['x-player']); let b: string; try { if (!ranks) throw new Error('off'); b = JSON.stringify({ ...ranks.of(new URL(req.url ?? '/', 'http://x').searchParams.get('aim') !== '0').board(key), warn: ranks.warning(idOf(key)), id: idOf(key) || undefined }); } catch (e) { if (ranks) console.error('排行榜读取失败', e); res.writeHead(503, { 'cache-control': 'no-store' }).end(); return; }
+    const key = cleanKey(req.headers['x-player']); let b: string; try { if (!ranks) throw new Error('off'); b = JSON.stringify({ ...ranks.of(new URL(req.url ?? '/', 'http://x').searchParams.get('aim') !== '0').board(key), warn: ranks.warning(idOf(key)), notice: ranks.notice(idOf(key))?.text, id: idOf(key) || undefined }); } catch (e) { if (ranks) console.error('排行榜读取失败', e); res.writeHead(503, { 'cache-control': 'no-store' }).end(); return; }
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store', vary: 'x-player' }).end(b); return;
   }
   let file = normalize(join(DIST, path));
@@ -122,7 +130,7 @@ function handle(c: Client, m: ClientMsg): void {
   switch (m.k) {
     case 'queue': {
       if (draining) return send(c, { k: 'err', m: '服务器正在更新，过几分钟再来匹配' }); let n = 0; for (const x of clients) if (x.ip === c.ip && x !== c && (x.room?.quick || queue.some((w) => w.c === x))) n++;
-      if (n >= CONFIG.roomsPerIp * 2) return send(c, { k: 'err', m: '你的网络里匹配的人太多了，过一会儿再试' }); c.name = String(m.name ?? '').slice(0, 40);
+      if (n >= CONFIG.roomsPerIp * 2) return send(c, { k: 'err', m: '你的网络里匹配的人太多了，过一会儿再试' }); c.name = String(m.name ?? '').slice(0, 40); if (caution(c)) return;
       if (banned(c.name)) return send(c, { k: 'err', m: warned(c.id) ? '你的昵称违规，已警告并清空你的排行榜成绩。换一个文明的昵称再来匹配' : '这个昵称违规，换一个文明的昵称再来匹配' }); queue.push({ c, load: m.load, aim: m.aim !== false }); pair(); tellQueue(); return;
     }
     case 'create': {
@@ -144,7 +152,7 @@ function handle(c: Client, m: ClientMsg): void {
     case 'load': if (r && c.team >= 0) r.match.setLoad(c.team as 0 | 1, m.load); return;
     case 'in': if (r && c.team >= 0 && Array.isArray(m.i)) { const l = m.i.slice(0, 40).filter(Array.isArray).map(decodeInput); r.match.input(c.team as 0 | 1, l); if (r.match.phase === 'fight' && l.some((u) => u.prog)) r.rank.prog[c.team as 0 | 1] = true; } return;
     case 'rematch': {
-      if (!r || c.team < 0 || r.match.phase !== 'over') return; const me = c.team as 0 | 1, other = (1 - me) as 0 | 1;
+      if (!r || c.team < 0 || r.match.phase !== 'over' || (r.quick && caution(c))) return; const me = c.team as 0 | 1, other = (1 - me) as 0 | 1;
       if (!r.players[other]) { r.again = [false, false]; r.tokens[other] = randomBytes(9).toString('base64url'); r.match.rematch(); r.match.vacate(other); return; } // 对方走了：房间回到等人状态，原来的座位作废
       r.again[me] = true; all(r, { k: 'rematch', by: me }); if (r.again[other]) { r.again = [false, false]; r.rank.prog = [false, false]; r.rank.done = false; r.match.rematch(); r.match.ready(0); r.match.ready(1); } return; // 双方同意就直接开打
     }

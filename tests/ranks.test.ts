@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { WebSocket } from 'ws';
-import { elo, idOf, MASK, Ranks, type Rated, type Side } from '../server/ranks.ts';
+import { elo, FARMING, idOf, MASK, MISNAMED, Ranks, type Rated, type Side } from '../server/ranks.ts';
 import { DEFAULT_CONFIG, type Meta } from '../shared/match.ts';
 import { DEFAULT_LOADOUT } from '../shared/robot.ts';
-import { decodeInput, encodeInput, PROTOCOL, RANK, type Board, type ClientMsg, type ServerMsg } from '../shared/protocol.ts';
+import { decodeInput, encodeInput, PROTOCOL, RANK, type Banned, type Board, type ClientMsg, type ServerMsg } from '../shared/protocol.ts';
 
 const kids: ChildProcess[] = [], dirs: string[] = []; after(() => { kids.forEach((k) => k.kill('SIGKILL')); dirs.forEach((d) => rmSync(d, { recursive: true, force: true })); });
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)); async function until(what: string, f: () => unknown, ms = 5000): Promise<void> { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) assert.fail(`等待超时：${what}`); await wait(15); } }
@@ -54,6 +54,24 @@ test('昵称违规：两个榜都清零并记警告，昵称不能再用，对�
   assert.equal(k.clear(id, '又坏了', T0 + 30_000), 2, '第二次警告'); const v = k.undo(id)!; assert.deepEqual([v.back, v.kept], [1, 0]); good(on.record([me('好名字'), side('b')], 0, T0 + 40_000)); const w = k.undo(id)!; assert.deepEqual([w.name, w.back, w.kept], ['坏 Name', 1, 1], '清空后又打过的榜不覆盖'); assert.equal(on.board(key('a'), T0 + 50_000).me!.games, 2);
   k.clear(id, '操作手', T0 + 60_000); assert.equal(k.banned('操作手'), false, '默认昵称不会被封，不然没填名字的人都打不了'); k.db.close();
 });
+test('带内容的警告：从两个榜隐藏，成绩和昵称不动；看过就不再拦，恢复显示后不再提示；能撤销', () => {
+  const k = new Ranks(':memory:'), on = k.of(true), off = k.of(false), id = idOf(key('a')); for (let i = 0; i < 5; i++) good(on.record([side('a'), side('b')], 0, T0 + i)); const had = on.board(key('a'), T0 + 50).me!.rating;
+  assert.equal(k.notice(id), undefined); assert.equal(k.warn(id, '别用小号送分', T0 + 100), 1); assert.deepEqual(k.notice(id), { text: '别用小号送分', seen: false }); assert.deepEqual(on.board('', T0 + 9000).top.map((q) => q.name), ['选手b']); const me = on.board(key('a'), T0 + 9000).me!; assert.deepEqual([me.rank, me.rating, me.games], [0, had, 5]);
+  assert.equal(k.banned('选手a'), false, '昵称照常能用'); assert.equal(k.misnamed(id), false); assert.equal(k.warning(id), undefined, '不当成昵称违规'); good(off.record([side('a'), side('b')], 0, T0 + 200)); assert.equal(k.rows(id)[1]!.hidden, 1, '以后上另一个榜也藏着');
+  k.saw(id); assert.equal(k.notice(id)!.seen, true); assert.equal(k.warn(id, undefined, T0 + 300), 2); assert.deepEqual(k.notice(id), { text: FARMING, seen: false }, '再警告一次要重新看'); const u = k.undo(id)!; assert.deepEqual([u.text, u.shown], [FARMING, false], '上一次警告还在，仍然隐藏'); assert.equal(k.notice(id)!.text, '别用小号送分');
+  k.hide(id, false); assert.equal(k.notice(id), undefined, '恢复显示就不再提示'); assert.equal(k.warns(id), 1, '记录还在'); k.warn(id, '又来', T0 + 400); assert.equal(k.undo(id)!.shown, true); assert.deepEqual(k.rows(id).map((r) => r!.hidden), [0, 0]); assert.equal(on.board(key('a'), T0 + 20_000).me!.rating, had);
+  k.warn(id, '刷分', T0 + 500); k.clear(id, '选手a', T0 + 600); assert.equal(k.misnamed(id), true); assert.equal(k.warning(id), '选手a'); assert.equal(k.notice(id)!.text, '刷分'); const c = k.undo(id)!; assert.deepEqual([c.text, c.back, c.shown], ['', 2, false]); assert.equal(k.rows(id)[0]!.hidden, 1, '撤销清空不会顺带恢复显示'); k.db.close();
+});
+test('封神榜：刷分和昵称违规的都上榜，每人一行，违规昵称不写出来；恢复显示或撤销就下榜', () => {
+  const k = new Ranks(':memory:'), on = k.of(true), [a, b, c, d] = ['a', 'b', 'c', 'd'].map((x) => idOf(key(x))); for (let i = 0; i < 5; i++) { on.record([side('a'), side('b')], 0, T0 + i); on.record([{ ...side('c'), name: '脏话' }, side('d')], 0, T0 + i); } let at = T0; const wall = () => k.wall((at += 5000));
+  assert.deepEqual(wall(), []); k.warn(a, '小号送分', T0 + 100); k.clear(c, '脏话', T0 + 200); k.hide(d, true); const first = wall(); assert.deepEqual(first, [{ id: c, name: MASK, at: T0 + 200, why: [MISNAMED] }, { id: a, name: '选手a', at: T0 + 100, why: ['小号送分'] }], '只隐藏的不上榜'); k.warn(b, undefined, T0 + 300); assert.equal(k.wall(at + 1000), first, '3 秒内用缓存');
+  k.warn(a, '又送分', T0 + 400); k.warn(c, '还刷分', T0 + 500); assert.deepEqual(wall().map((q) => [q.id, q.name, q.why]), [[c, MASK, ['还刷分', MISNAMED]], [a, '选手a', ['又送分']], [b, '选手b', [FARMING]]], '两种都犯的写在一起，同一种只写最近的');
+  k.hide(a, false); k.undo(b); k.hide(c, false); assert.deepEqual(wall().map((q) => [q.id, q.why]), [[c, [MISNAMED]]], '恢复显示只去掉刷分那条'); k.undo(c); k.undo(c); assert.deepEqual(wall(), []); k.db.close();
+});
+test('以前的警告表自动补上新的两列，旧记录仍然算昵称违规', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'rm-ranks-')); dirs.push(dir); const old = new DatabaseSync(join(dir, 'ranks.db')); old.exec('CREATE TABLE warns(at INTEGER NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, flat TEXT NOT NULL, old TEXT NOT NULL) STRICT; CREATE INDEX warns_flat ON warns(flat);'); old.prepare('INSERT INTO warns VALUES(?,?,?,?,?)').run(T0, idOf(key('a')), '坏名字', '坏名字', '[null,null]'); old.close();
+  for (let i = 0; i < 2; i++) { const k = new Ranks(dir), id = idOf(key('a')); assert.equal(k.banned('坏名字'), true); assert.equal(k.misnamed(id), true); assert.equal(k.notice(id)?.text, i ? '刷分' : undefined, '第二次打开时警告还在'); assert.equal(k.warns(id), 1 + i); good(k.of(true).record([side('a'), side('b')], 0, T0 + 9 + i)); assert.equal(k.warn(id, '刷分', T0 + 20 + i), 2 + i); k.undo(id); if (!i) k.warn(id, '刷分', T0 + 30); k.db.close(); }
+});
 test('自写程序的标记不影响其他按键位', () => { const u = { seq: 5, mx: 1, my: 0, yaw: 0.5, pitch: 0.1, fire: true, spin: false, boost: true }; assert.equal(decodeInput(encodeInput(u)).prog, false); assert.deepEqual(decodeInput(encodeInput({ ...u, prog: true })), { ...u, prog: true }); });
 
 describe('服务器', { concurrency: true }, () => {
@@ -62,10 +80,10 @@ describe('服务器', { concurrency: true }, () => {
     const kid = spawn(process.execPath, ['server/index.ts', '--port', String(port)], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, TRUST_PROXY: '1', DATA_DIR: dir } }); kids.push(kid); await new Promise<void>((r) => kid.stdout!.once('data', () => r())); return { port, kid };
   }
   class Peer {
-    ws: WebSocket; code = ''; team = -1; ph = ''; err = ''; rated: Extract<ServerMsg, { k: 'rated' }> | null = null; private seq = 0;
+    ws: WebSocket; code = ''; team = -1; ph = ''; err = ''; warn = false; rated: Extract<ServerMsg, { k: 'rated' }> | null = null; private seq = 0;
     constructor(port: number, ip: string, name: string, k: string, aim?: boolean) {
       this.ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { 'x-forwarded-for': ip } }); this.ws.on('open', () => this.send({ k: 'queue', v: PROTOCOL, name, load: DEFAULT_LOADOUT, key: k, aim })); this.ws.on('error', () => {});
-      this.ws.on('message', (raw) => { const m = JSON.parse(String(raw)) as ServerMsg; if (m.k === 'joined') { this.code = m.code; this.team = m.team; this.send({ k: 'ready', on: true }); } else if (m.k === 's') this.ph = m.s.ph; else if (m.k === 'rated') this.rated = m; else if (m.k === 'err') this.err = m.m; });
+      this.ws.on('message', (raw) => { const m = JSON.parse(String(raw)) as ServerMsg; if (m.k === 'joined') { this.code = m.code; this.team = m.team; this.send({ k: 'ready', on: true }); } else if (m.k === 's') this.ph = m.s.ph; else if (m.k === 'rated') this.rated = m; else if (m.k === 'err') { this.err = m.m; this.warn = m.warn === true; } });
     }
     send(m: ClientMsg): void { if (this.ws.readyState === 1) this.ws.send(JSON.stringify(m)); }
     fire(): void { this.send({ k: 'in', i: [encodeInput({ seq: ++this.seq, mx: 0, my: 0, yaw: 0, pitch: 0, fire: true, spin: false, boost: false })] }); }
@@ -98,6 +116,16 @@ describe('服务器', { concurrency: true }, () => {
     const again = new Peer(s.port, '7.7.7.7', ' 脏话 ', key('m')), copy = new Peer(s.port, '9.9.9.9', '脏话', key('r')); await until('都被拦下', () => again.err && copy.err); assert.match(again.err, /你的昵称违规/); assert.match(copy.err, /^这个昵称违规/); assert.equal(again.team, -1);
     const fine = new Peer(s.port, '7.7.7.7', '好名字', key('m')); await wait(500); assert.equal(fine.err, ''); assert.match(run('undo', idOf(key('m'))).out, /已撤销/); assert.equal(run('undo', idOf(key('m'))).code, 1); for (const p of [again, copy, fine]) p.ws.close();
   });
+  test('管理员警告刷分：内容能自己写，几秒内从榜上消失，本人匹配时拦一次、点“再来一场”也拦，别人看不到', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rm-ranks-')); dirs.push(dir); const k = new Ranks(dir); for (let i = 0; i < 5; i++) k.of(true).record([{ ...side('s'), name: '刷分的' }, side('t')], 0, Date.now()); k.db.close(); const s = await boot(dir), id = idOf(key('s'));
+    const run = (...x: string[]) => { const r = spawnSync(process.execPath, ['server/ranksadmin.ts', ...x], { env: { ...process.env, DATA_DIR: dir }, encoding: 'utf8' }); return { code: r.status, out: r.stdout + r.stderr }; }; assert.equal((await board(s.port)).top[0].name, '刷分的');
+    const a = new Peer(s.port, '21.1.1.1', '刷分的', key('s')), b = new Peer(s.port, '22.2.2.2', '乙', key('u')); await until('开赛', () => a.ph === 'fight' && b.ph === 'fight', 16_000);
+    assert.equal(run('warn', '没这个人', '内容').code, 1); assert.equal(run('warn', id, '长'.repeat(201)).code, 1); const w = run('warn', '刷分的', '不要用小号', '  送分！'); assert.equal(w.code, 0, w.out); assert.match(w.out, /原因：不要用小号 送分！/); assert.match(run('warns').out, /还没有/); assert.equal(a.err, '', '不打断正在打的比赛');
+    await wait(3200); assert.deepEqual((await board(s.port)).top.map((q) => q.name), ['选手t']); const shame = async () => (await (await fetch(`http://127.0.0.1:${s.port}/banned`)).json()) as Banned[]; assert.deepEqual((await shame()).map((x) => [x.id, x.name, x.why]), [[id, '刷分的', ['不要用小号 送分！']]]); const mine = await board(s.port, key('s')); assert.equal(mine.notice, '不要用小号 送分！'); assert.equal(mine.me!.rank, 0); assert.equal((await board(s.port, key('t'))).notice, undefined, '别人看不到');
+    const q = new Peer(s.port, '21.1.1.1', '换个名字', key('s')); await until('匹配被拦下', () => q.err); assert.deepEqual([q.err, q.warn], ['不要用小号 送分！', true]); assert.match(run('warns').out, /│ '是'/); q.err = ''; q.send({ k: 'queue', v: PROTOCOL, name: '换个名字', load: DEFAULT_LOADOUT, key: key('s') }); await wait(400); assert.equal(q.err, '', '看过以后能继续匹配'); q.ws.close();
+    assert.equal(run('warn', id).code, 0); b.ws.close(); await until('打完', () => a.ph === 'over', 40_000); a.send({ k: 'rematch' }); await until('再来一场被拦下', () => a.err); assert.deepEqual([a.err, a.warn], [FARMING, true]); a.ws.close();
+    assert.match(run('undo', id).out, /仍然不显示/); assert.equal(run('show', id).code, 0); await wait(3200); assert.equal((await board(s.port, key('s'))).notice, undefined); assert.equal((await board(s.port)).top.length, 2); assert.deepEqual(await shame(), []);
+  });
   test('开发者标记：按编号认人，排行榜和房间里都显示，改同样的昵称冒充不了；编号只发给本人', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'rm-ranks-')); dirs.push(dir); const k = new Ranks(dir); for (let i = 0; i < 5; i++) k.of(true).record([{ ...side('d'), name: '同名' }, { ...side('e'), name: '同名' }], 0, Date.now()); k.db.close(); const s = await boot(dir), id = idOf(key('d'));
     const mine = await board(s.port, key('d')); assert.equal(mine.id, id); assert.equal((await board(s.port)).id, undefined); assert.ok(!JSON.stringify(await board(s.port, key('e'))).includes(id), '看不到别人的编号'); assert.equal(mine.top[0].dev, undefined);
@@ -107,5 +135,5 @@ describe('服务器', { concurrency: true }, () => {
     await until('两人都在', () => metas.get('b')?.players.every((p) => p.connected)); assert.deepEqual(devs(), [true, false]); a.ws.close(); await until('房主离开', () => metas.get('b')!.players[0].connected === false); const c = open('c', { k: 'join', ...base, code: a.code }); await until('别人坐到他的位置', () => c.code && metas.get('b')!.players[0].connected); assert.deepEqual(devs(), [false, false], '标记不留给后来的人');
     assert.equal(run('undev', id), 0); await wait(3200); assert.equal((await board(s.port)).top[0].dev, undefined); for (const p of [b, c]) p.ws.close();
   });
-  test('数据目录写不了时照常能玩，排行榜返回 503', async () => { const s = await boot('/dev/null/x'); assert.equal((await fetch(`http://127.0.0.1:${s.port}/leaderboard`)).status, 503); assert.equal((await fetch(`http://127.0.0.1:${s.port}/healthz`)).status, 200); assert.ok(!existsSync('/dev/null/x')); });
+  test('数据目录写不了时照常能玩，排行榜返回 503', async () => { const s = await boot('/dev/null/x'); assert.equal((await fetch(`http://127.0.0.1:${s.port}/leaderboard`)).status, 503); assert.equal((await fetch(`http://127.0.0.1:${s.port}/banned`)).status, 503); assert.equal((await fetch(`http://127.0.0.1:${s.port}/healthz`)).status, 200); assert.ok(!existsSync('/dev/null/x')); });
 });

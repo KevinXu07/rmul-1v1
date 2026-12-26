@@ -9,6 +9,8 @@ export interface Entry extends Text { n: number; date: string; /** 其他语言�
 /** 当前语言的标题和内容 */
 export const entryText = (e: Entry): Text => (lang === 'zh' ? e : e[lang]);
 export const CHANGELOG: Entry[] = [
+  { n: 13, date: '2026-12-27', title: '封神榜', items: ['“排行”页新增封神榜，公布被管理员封掉的玩家和原因，刷分、昵称违规的都会上榜。', '刷分的玩家会收到管理员的警告，并从两个排行榜上隐藏。'],
+    en: { title: 'Hall of Shame', items: ['The Ranks page has a new Hall of Shame. It lists players penalized by an admin and why, for rating farming or offensive names.', 'Players who farm rating points get a warning from an admin and are hidden from both leaderboards.'] } },
   { n: 12, date: '2026-12-25', title: '快捷短语更显眼', items: ['发出的短语会变成大字横幅，红方从左边、蓝方从右边砸进来，还有音效。', '比赛画面里的发送栏放大了，数字键更好认，刚发的那句会高亮。'],
     en: { title: 'Bolder quick chat', items: ['Phrases now slam in as big banners with sound, Red from the left and Blue from the right.', 'The chat bar on the match screen is larger with clearer number keys, and the phrase you just sent lights up.'] } },
   { n: 11, date: '2026-12-25', title: '开发者标记', items: ['名字后面带“开发者”的是本站开发者，这个标记只能由服务器添加，改昵称冒充不了。', '“排行”页最下面能看到自己的编号，联系管理员时报这个。'],

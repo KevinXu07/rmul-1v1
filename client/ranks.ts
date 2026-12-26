@@ -1,4 +1,4 @@
-import { RANK, type Board, type ServerMsg } from '../shared/protocol.ts';
+import { RANK, type Banned, type Board, type ServerMsg } from '../shared/protocol.ts';
 import { t, tr } from './i18n.ts';
 
 /** 排行榜身份码：第一次用时随机生成，只存在这个浏览器里。清除网站数据就会丢，成绩也就从头开始 */
@@ -10,6 +10,10 @@ export function playerKey(): string {
 /** 身份码放在请求头里，不进网址，免得留在代理日志里 */
 export async function fetchBoard(aim: boolean): Promise<Board | null> {
   try { const r = await fetch(aim ? '/leaderboard' : '/leaderboard?aim=0', { headers: { 'x-player': playerKey() }, cache: 'no-store', signal: AbortSignal.timeout(6000) }); return r.ok && r.headers.get('content-type')?.includes('json') ? ((await r.json()) as Board) : null; } catch { return null; }
+}
+/** 封神榜，所有人看到的都一样 */
+export async function fetchBanned(): Promise<Banned[] | null> {
+  try { const r = await fetch('/banned', { cache: 'no-store', signal: AbortSignal.timeout(6000) }); return r.ok && r.headers.get('content-type')?.includes('json') ? ((await r.json()) as Banned[]) : null; } catch { return null; }
 }
 export type RatedMsg = Extract<ServerMsg, { k: 'rated' }>;
 /** 结算画面上那一行 */

@@ -3,7 +3,7 @@ export const EN: Record<string, string> = {
   // 通用
   '步兵对抗赛 1V1': 'Infantry 1v1', '步兵对抗赛': 'Infantry 1v1', '正在布置场地': 'Setting up the arena', '启动失败：{0}': 'Failed to start: {0}',
   '这个浏览器没有开启 WebGL2，换用新版 Chrome、Edge 或 Safari 试试': 'WebGL2 is not available in this browser. Try a recent Chrome, Edge or Safari',
-  '，': ', ', '、': ', ', '。': '.', '{0}。': '{0}.', '{0}数值': '{0} value', '{0} 秒': '{0} s', '{0} 米': '{0} m',
+  '，': ', ', '、': ', ', '；': '; ', '。': '.', '{0}。': '{0}.', '{0}数值': '{0} value', '{0} 秒': '{0} s', '{0} 米': '{0} m',
   '红方': 'Red', '蓝方': 'Blue', '你': 'You', '对方': 'Opponent', '操作手': 'Operator', '靶车': 'Target', '等待对手': 'Waiting for opponent',
   '返回': 'Back', '继续': 'Resume', '准备': 'Ready', '取消': 'Cancel', '菜单': 'Menu', '语言': 'Language',
 
@@ -56,6 +56,8 @@ export const EN: Record<string, string> = {
 
   '请使用文明礼貌的昵称进行游戏。如使用违规词汇，将被警告并清空你的排行榜成绩！': 'Please play under a respectful name. Offensive names get a warning, and your leaderboard record is wiped!',
   '你的昵称“{0}”违规，已警告并清空你的排行榜成绩。换一个文明的昵称才能继续匹配。': 'Your name “{0}” breaks the rules. You have been warned and your leaderboard record was wiped. Pick a respectful name to keep matching.',
+  '管理员警告': 'Admin warning', '管理员警告：{0}': 'Admin warning: {0}', '我知道了': 'Got it', '你已从两个排行榜上隐藏，昵称、编号和原因公布在封神榜上。': 'You are hidden from both leaderboards. Your name, ID and the reason are on the Hall of Shame.',
+  '封神榜': 'Hall of Shame', '刷分、昵称违规的玩家会被管理员封到这里，请公平对战。': 'Admins put players here for rating farming or offensive names. Please play fair.', '还没有人被封': 'Nobody is here yet',
 
   // 整备
   '摩擦轮弹速': 'Muzzle speed', '打 100 发几乎不会超速。': 'Almost never over the limit in 100 shots.', '打 100 发，有 {0}% 的概率至少一发超过 25 m/s，发射机构会锁 15 秒。': 'In 100 shots there is a {0}% chance that at least one exceeds 25 m/s, which locks the launcher for 15 s.',
@@ -94,6 +96,7 @@ export const EN: Record<string, string> = {
   '服务器正在更新，过几分钟再来匹配': 'The server is updating. Queue again in a few minutes', '服务器正在更新，过几分钟再开房间': 'The server is updating. Create a room in a few minutes', '服务器正在更新，过几分钟再来': 'The server is updating. Come back in a few minutes', '房间已解散': 'The room was closed', '没有及时准备，已退出匹配': 'You did not ready up in time and left the queue', '客户端版本不一致，请刷新页面': 'Your page is out of date. Refresh it',
   '你的网络里匹配的人太多了，过一会儿再试': 'Too many players are queueing from your network. Try again later', '服务器房间已满，过一会儿再试': 'The server is full. Try again later', '你的网络开的房间太多了，先用完已有的': 'Your network has too many open rooms. Use the existing ones first', '建房太频繁，过一会儿再试': 'You are creating rooms too fast. Try again later', '尝试次数太多，过一会儿再试': 'Too many attempts. Try again later',
   '你的昵称违规，已警告并清空你的排行榜成绩。换一个文明的昵称再来匹配': 'Your name breaks the rules. You have been warned and your leaderboard record was wiped. Pick a respectful name and queue again', '这个昵称违规，换一个文明的昵称再来匹配': 'This name breaks the rules. Pick a respectful name and queue again',
+  '刷分，破坏公平竞争': 'Rating farming, unfair to other players', '昵称违规': 'Offensive name',
   '没有找到这个房间，检查房间码': 'Room not found. Check the code', '观战人数已满': 'No more spectators can join', '对方离开了，继续找对手': 'Your opponent left. Looking for a new one', '对方没有准备，继续找对手': 'Your opponent did not ready up. Looking for a new one', '房间闲置太久，已解散': 'The room was idle for too long and was closed', '这个房间出了故障，请重新开一个': 'This room ran into an error. Create a new one',
 
   // 自瞄参数

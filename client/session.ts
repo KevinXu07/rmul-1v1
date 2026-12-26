@@ -91,7 +91,7 @@ export class TrainSession extends Session {
 function seatToken(code: string, set?: string): string { try { const k = `rm-seat-${code.toUpperCase()}`; if (set) sessionStorage.setItem(k, set); return set ?? sessionStorage.getItem(k) ?? ''; } catch { return set ?? ''; } }
 
 export class RemoteSession extends Session {
-  readonly remote = true; code = ''; lan: string[] = []; spectators = 0; again: [boolean, boolean] = [false, false]; onJoined: () => void = () => {}; onError: (m: string) => void = () => {}; onRoom: () => void = () => {}; /** 有人发了快捷短语 */ onSay: (by: 0 | 1, i: number) => void = () => {};
+  readonly remote = true; code = ''; lan: string[] = []; spectators = 0; again: [boolean, boolean] = [false, false]; onJoined: () => void = () => {}; /** warn 表示这是管理员的警告 */ onError: (m: string, warn?: boolean) => void = () => {}; onRoom: () => void = () => {}; /** 有人发了快捷短语 */ onSay: (by: 0 | 1, i: number) => void = () => {};
   /** 在线匹配：queued 不为空表示正在排队。back 表示是从散掉的房间退回队列的 */
   queued: { n: number; other: number; full: boolean } | null = null; /** 排队时选的是不是用自瞄 */ aim = true; quick = false; /** 这局的等级分变化，打完才有 */ rated: RatedMsg | null = null; readonly since = Date.now(); onQueued: (back: string) => void = () => {}; status: 'connecting' | 'open' | 'retry' | 'closed' = 'connecting';
   private ws!: WebSocket; private hello: () => ClientMsg; private token = ''; private seq = 0; private pending: Input[] = []; private me: Robot | null = null; private tMe = 0; private acc = 0; private out: number[][] = []; private snap: Snap | null = null; private clock = 0; private clockSet = false; private jitter = 2; private err = { x: 0, y: 0, yaw: 0 }; private prev: Robot | null = null; private round = -1; private fired = -1; private delayed: { T: number; ev: GameEvent }[] = []; private pingTimer = 0; private retries = 0; private gone = false; private name: string; private load: Loadout;
@@ -120,7 +120,7 @@ export class RemoteSession extends Session {
       case 'rematch': this.again[m.by] = true; this.onRoom(); break;
       case 'rated': this.rated = m; this.onRoom(); break;
       case 'say': if (SAYS[m.i]) this.onSay(m.by, m.i); break;
-      case 'err': this.onError(tr(m.m)); break;
+      case 'err': this.onError(tr(m.m), m.warn === true); break;
     }
   }
   /** 房间散了、回到队列：清掉上一个房间的状态 */
